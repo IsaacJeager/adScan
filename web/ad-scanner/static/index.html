@@ -1,0 +1,1068 @@
+<!doctype html>
+<html lang="ru" class="h-full bg-slate-950 text-slate-100">
+<head>
+  <meta charset="utf-8" />
+  <title>Active Directory Attack Path Scanner 2.0</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'Menlo', 'Monaco', 'Courier New', 'monospace'],
+          },
+          colors: {
+            slate: {
+              850: '#111827',
+              900: '#0f172a',
+              950: '#090d16',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #090d16; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+  </style>
+</head>
+<body class="h-full flex flex-col bg-slate-950 text-slate-200 font-sans antialiased selection:bg-indigo-600 selection:text-white">
+
+  <!-- Навигационная панель -->
+  <header class="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
+      
+      <!-- Логотип и цель -->
+      <div class="flex items-center gap-4">
+        <div class="flex items-center gap-2.5">
+          <div class="h-8 w-8 rounded bg-indigo-600/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-semibold tracking-tight text-white">AD Scanner</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono border border-slate-700">v2.0</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="h-4 w-px bg-slate-800 hidden sm:block"></div>
+
+        <!-- Бейджи текущей области и режима -->
+        <div class="hidden sm:flex items-center gap-2 text-xs font-mono">
+          <button id="targetBadgeBtn" onclick="openTargetModal()" class="px-2.5 py-1 rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-800 flex items-center gap-1.5 transition">
+            <span id="targetBadgeDot" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <span id="targetBadgeText">Загрузка...</span>
+          </button>
+          <button id="modeBadgeBtn" onclick="openTargetModal()" class="px-2.5 py-1 rounded-md bg-slate-850 hover:bg-slate-800 text-slate-400 border border-slate-800 flex items-center gap-1.5 transition">
+            <span id="modeBadgeDot" class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+            <span id="modeBadgeText">Режим</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Действия в шапке -->
+      <div class="flex items-center gap-2">
+        <button onclick="openTargetModal()"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700/80 transition">
+          <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+          </svg>
+          <span>Параметры цели</span>
+        </button>
+
+        <a id="exportBtn" href="/api/export/csv" download title="Выгрузить отчёт CSV"
+          class="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-850 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 transition">
+          <span>CSV</span>
+        </a>
+
+        <a id="exportJsonBtn" href="/api/export/json" download title="Выгрузить отчёт JSON"
+          class="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-mono rounded-md bg-slate-850 hover:bg-slate-800 text-slate-400 hover:text-slate-200 border border-slate-800 transition">
+          <span>JSON</span>
+        </a>
+
+        <button id="scanBtn" onclick="triggerScan()"
+          class="bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-800 disabled:text-slate-500 disabled:border-slate-800 disabled:cursor-not-allowed text-white font-medium text-xs px-3.5 py-1.5 rounded-md shadow-sm transition flex items-center gap-1.5">
+          <span id="btnSpinner" class="hidden animate-spin h-3.5 w-3.5 border-2 border-white border-t-transparent rounded-full"></span>
+          <span id="btnIcon">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </span>
+          <span id="btnText">Запустить аудит</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Основной контент -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-4">
+
+    <!-- Статус выполнения -->
+    <div id="statusAlert" class="hidden p-3 rounded-lg border text-xs flex items-center justify-between gap-3 transition">
+      <div class="flex items-center gap-2.5">
+        <span id="statusIcon" class="w-2 h-2 rounded-full bg-blue-500"></span>
+        <div>
+          <span id="statusTitle" class="font-medium text-slate-200"></span>
+          <span id="statusMsg" class="text-slate-400 ml-1"></span>
+        </div>
+      </div>
+      <div id="statusMeta" class="text-[11px] text-slate-500 font-mono"></div>
+    </div>
+
+    <!-- Метрики сканирования -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <!-- Всего объектов -->
+      <div class="bg-slate-900/60 border border-slate-800/80 rounded-lg p-4">
+        <div class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Всего объектов</div>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <div id="statTotal" class="text-2xl font-bold font-mono text-white">—</div>
+          <span class="text-[11px] text-slate-500 font-mono">records</span>
+        </div>
+        <div class="mt-2 text-[11px] text-slate-400 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+          <span id="statModeText">Active Directory</span>
+        </div>
+      </div>
+
+      <!-- Критические векторы -->
+      <div class="bg-slate-900/60 border border-rose-950/40 rounded-lg p-4">
+        <div class="text-[11px] font-medium text-rose-400 uppercase tracking-wider flex items-center justify-between">
+          <span>Критические векторы</span>
+          <span class="text-[10px] px-1.5 py-0.2 rounded bg-rose-950/60 text-rose-300 font-mono">T1558</span>
+        </div>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <div id="statVuln" class="text-2xl font-bold font-mono text-rose-500">—</div>
+          <span class="text-[11px] text-rose-400/80 font-mono">high severity</span>
+        </div>
+        <div class="mt-2 text-[11px] text-rose-400/70 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+          <span>AS-REP / Kerberoast / Delegation</span>
+        </div>
+      </div>
+
+      <!-- Предупреждения -->
+      <div class="bg-slate-900/60 border border-amber-950/40 rounded-lg p-4">
+        <div class="text-[11px] font-medium text-amber-400 uppercase tracking-wider flex items-center justify-between">
+          <span>Риски политик и сети</span>
+          <span class="text-[10px] px-1.5 py-0.2 rounded bg-amber-950/60 text-amber-300 font-mono">T1557</span>
+        </div>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <div id="statWarnings" class="text-2xl font-bold font-mono text-amber-400">—</div>
+          <span class="text-[11px] text-amber-400/80 font-mono">warnings</span>
+        </div>
+        <div class="mt-2 text-[11px] text-amber-400/70 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+          <span>SMB Signing / UAC / Lockout</span>
+        </div>
+      </div>
+
+      <!-- Соответствуют норме -->
+      <div class="bg-slate-900/60 border border-emerald-950/40 rounded-lg p-4">
+        <div class="text-[11px] font-medium text-emerald-400 uppercase tracking-wider">Безопасные объекты</div>
+        <div class="flex items-baseline justify-between mt-1.5">
+          <div id="statSafe" class="text-2xl font-bold font-mono text-emerald-400">—</div>
+          <span class="text-[11px] text-emerald-400/80 font-mono">compliant</span>
+        </div>
+        <div class="mt-2 text-[11px] text-emerald-400/70 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+          <span>Уязвимости отсутствуют</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Сводная панель обнаруженных контроллеров домена и узлов в сети -->
+    <section id="discoveredHostsSection" class="hidden bg-slate-900/40 border border-slate-800 rounded-lg p-3">
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center gap-2">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Сетевое окружение AD</span>
+          <span id="discoveredCountBadge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono border border-slate-700">0 хостов</span>
+        </div>
+        <div id="scopeLabelMeta" class="text-[11px] font-mono text-slate-400"></div>
+      </div>
+      <div id="discoveredHostsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2"></div>
+    </section>
+
+    <!-- Фильтры и поиск -->
+    <section class="bg-slate-900/50 border border-slate-800/80 rounded-lg p-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div class="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
+        
+        <!-- Вкладки фильтра по статусу -->
+        <div class="flex items-center gap-1">
+          <button data-filter="all" class="filter-tab active px-2.5 py-1 text-xs font-medium rounded bg-indigo-600 text-white transition">
+            Все (<span id="countAll">0</span>)
+          </button>
+          <button data-filter="vulnerable" class="filter-tab px-2.5 py-1 text-xs font-medium rounded bg-slate-850 text-slate-300 hover:bg-slate-800 transition">
+            Уязвимые (<span id="countVuln">0</span>)
+          </button>
+          <button data-filter="critical" class="filter-tab px-2.5 py-1 text-xs font-medium rounded bg-slate-850 text-slate-300 hover:bg-slate-800 transition">
+            Критические (<span id="countCrit">0</span>)
+          </button>
+          <button data-filter="safe" class="filter-tab px-2.5 py-1 text-xs font-medium rounded bg-slate-850 text-slate-300 hover:bg-slate-800 transition">
+            Безопасные (<span id="countSafe">0</span>)
+          </button>
+        </div>
+
+        <div class="h-4 w-px bg-slate-800 hidden sm:block"></div>
+
+        <!-- Фильтр категорий -->
+        <div class="flex items-center gap-1.5">
+          <label class="text-[11px] text-slate-400">Категория:</label>
+          <select id="categoryFilter" onchange="renderTable()"
+            class="bg-slate-950 border border-slate-700/80 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 font-mono">
+            <option value="all">Все категории</option>
+            <option value="account">Учётные записи</option>
+            <option value="delegation">Делегирование Kerberos</option>
+            <option value="network">Сеть и SMB Signing</option>
+            <option value="policy">Парольные политики</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Поисковая строка -->
+      <div class="relative w-full md:w-64">
+        <input id="searchInput" type="text" placeholder="Фильтр по объекту, атаке..."
+          class="w-full bg-slate-950 border border-slate-700/80 rounded-md pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono transition" />
+        <svg class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+        </svg>
+      </div>
+    </section>
+
+    <!-- Таблица результатов -->
+    <section class="bg-slate-900/60 border border-slate-800 rounded-lg overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-950/80 text-slate-400 font-medium uppercase tracking-wider text-[11px] border-b border-slate-800">
+            <tr>
+              <th class="px-4 py-3 w-28">Категория</th>
+              <th class="px-4 py-3 w-48">Объект / Аккаунт</th>
+              <th class="px-3 py-3 w-24">Статус</th>
+              <th class="px-4 py-3 w-48">Вектор атаки</th>
+              <th class="px-3 py-3 w-24">Уровень</th>
+              <th class="px-4 py-3">Описание и рекомендация</th>
+              <th class="px-3 py-3 w-12 text-right"></th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody" class="divide-y divide-slate-800/60">
+            <tr>
+              <td colspan="7" class="text-center py-12 text-slate-500">
+                <div class="text-xs font-mono text-slate-400">Данные отсутствуют</div>
+                <div class="text-[11px] text-slate-600 mt-1">Задайте целевую область и запустите аудит через меню параметров.</div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Модальное окно: Параметры цели и Auto-Discovery -->
+  <div id="targetModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-xl w-full p-5 shadow-2xl relative my-8">
+      <button onclick="closeTargetModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white text-lg p-1">&times;</button>
+      
+      <div class="mb-4">
+        <h3 class="text-base font-semibold text-white">Параметры цели и автообнаружение</h3>
+        <p class="text-xs text-slate-400">Укажите домен или подсеть для автоматического поиска контроллера Active Directory</p>
+      </div>
+
+      <form id="targetForm" onsubmit="saveAndRunScan(event)" class="space-y-3.5 text-xs">
+        
+        <!-- Выбор режима: Аутентифицированный или Blackbox -->
+        <div>
+          <label class="block text-slate-300 font-medium mb-1">Режим аудита:</label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="border rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2"
+              id="cardModeAuth" onclick="setScanMode('authenticated')">
+              <input type="radio" name="scan_mode" value="authenticated" id="modeAuthRadio" class="mt-0.5 accent-indigo-600" />
+              <div>
+                <div class="font-medium text-slate-200">Аутентифицированный</div>
+                <p class="text-[11px] text-slate-400 mt-0.5">Аудит с учетной записью: AS-REP, Kerberoasting, Delegation, UAC.</p>
+              </div>
+            </label>
+
+            <label class="border rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2"
+              id="cardModeUnauth" onclick="setScanMode('unauthenticated')">
+              <input type="radio" name="scan_mode" value="unauthenticated" id="modeUnauthRadio" class="mt-0.5 accent-indigo-600" />
+              <div>
+                <div class="font-medium text-slate-200">Blackbox (Без учетных данных)</div>
+                <p class="text-[11px] text-slate-400 mt-0.5">Разведка AD: поиск контроллеров, анонимный RootDSE, SMB Signing.</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Поле Target Scope + Кнопка разведки -->
+        <div class="bg-slate-950 p-3 rounded-lg border border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-slate-200 font-medium">Целевая область (Target Scope):</label>
+            <div class="flex items-center gap-1">
+              <button type="button" onclick="setQuickScope('diplom.local')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">diplom.local</button>
+              <button type="button" onclick="setQuickScope('192.168.10.0/24')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">192.168.10.0/24</button>
+              <button type="button" onclick="setQuickScope('192.168.10.10')" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">192.168.10.10</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input id="cfg_target_scope" type="text" placeholder="diplom.local, 192.168.10.0/24 или 192.168.10.10"
+              class="flex-1 bg-slate-900 border border-slate-700/80 rounded-md px-3 py-1.5 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono text-xs" />
+            
+            <button type="button" id="discoverBtn" onclick="performAutoDiscovery()"
+              class="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-medium text-xs transition flex items-center gap-1.5 whitespace-nowrap">
+              <span id="discoverSpinner" class="hidden animate-spin h-3.5 w-3.5 border-2 border-white border-t-transparent rounded-full"></span>
+              <span id="discoverIcon">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+              </span>
+              <span id="discoverText">Выполнить разведку</span>
+            </button>
+          </div>
+
+          <div id="discoveryStatusAlert" class="hidden p-2.5 rounded-md border text-xs"></div>
+        </div>
+
+        <!-- Параметры подключения к Active Directory (Auto-detected / Readonly) -->
+        <div class="space-y-2.5 bg-slate-950/40 p-3 rounded-lg border border-slate-800/80">
+          <div class="flex items-center justify-between pb-1 border-b border-slate-850">
+            <span class="font-medium text-slate-300">Параметры Active Directory</span>
+            <button type="button" id="toggleLockBtn" onclick="toggleManualFields()"
+              class="text-[11px] text-indigo-400 hover:text-indigo-300 transition font-mono">
+              <span id="lockText">Разблокировать для правки</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div class="col-span-2">
+              <label class="block text-slate-400 text-[11px] mb-1">Контроллер домена (DC IP / Hostname)</label>
+              <input id="cfg_dc_ip" type="text" readonly placeholder="Определяется автоматически"
+                class="w-full bg-slate-900/60 border border-slate-800 rounded-md px-2.5 py-1.5 text-slate-400 font-mono text-xs cursor-not-allowed transition" />
+            </div>
+            <div>
+              <label class="block text-slate-400 text-[11px] mb-1">Порт LDAP</label>
+              <input id="cfg_ldap_port" type="number" value="389" readonly
+                class="w-full bg-slate-900/60 border border-slate-800 rounded-md px-2.5 py-1.5 text-slate-400 font-mono text-xs cursor-not-allowed transition" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-slate-400 text-[11px] mb-1">Домен FQDN</label>
+              <input id="cfg_domain" type="text" readonly placeholder="Определяется через Auto-Discovery"
+                class="w-full bg-slate-900/60 border border-slate-800 rounded-md px-2.5 py-1.5 text-slate-400 font-mono text-xs cursor-not-allowed transition" />
+            </div>
+            <div>
+              <label class="block text-slate-400 text-[11px] mb-1">Search Base (DN)</label>
+              <input id="cfg_search_base" type="text" readonly placeholder="dc=domain,dc=local"
+                class="w-full bg-slate-900/60 border border-slate-800 rounded-md px-2.5 py-1.5 text-slate-400 font-mono text-xs cursor-not-allowed transition" />
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 pt-0.5">
+            <input id="cfg_use_ssl" type="checkbox" class="accent-indigo-600 rounded" />
+            <label for="cfg_use_ssl" class="text-slate-400 text-[11px]">Использовать LDAPS (SSL/TLS / порт 636)</label>
+          </div>
+        </div>
+
+        <!-- Доменные учётные данные -->
+        <div id="credentialsSection" class="p-3 bg-slate-950/40 rounded-lg border border-slate-800 space-y-2 transition">
+          <div class="flex items-center justify-between">
+            <span class="text-slate-300 font-medium">Учетные данные для аудита</span>
+            <span id="unauthNote" class="text-[10px] text-slate-500 hidden">Не требуются в режиме Blackbox</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-slate-400 text-[11px] mb-1">Имя пользователя (UPN / DOMAIN\user)</label>
+              <input id="cfg_username" type="text" placeholder="audit_user@domain.local"
+                class="w-full bg-slate-950 border border-slate-700/80 rounded-md px-2.5 py-1.5 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono text-xs" />
+            </div>
+            <div>
+              <label class="block text-slate-400 text-[11px] mb-1">
+                Пароль <span id="hasPwdBadge" class="text-[10px] text-emerald-400 hidden">(сохранен)</span>
+              </label>
+              <input id="cfg_password" type="password" placeholder="Оставьте пустым, если не менялся"
+                class="w-full bg-slate-950 border border-slate-700/80 rounded-md px-2.5 py-1.5 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500 text-xs" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Модули аудита -->
+        <div class="p-3 bg-slate-950/40 rounded-lg border border-slate-800">
+          <label class="block text-slate-300 font-medium mb-1.5">Модули аудита:</label>
+          <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+            <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
+              <input id="cfg_audit_accounts" type="checkbox" checked class="accent-indigo-600 rounded" />
+              <span>Учётные записи (AS-REP, Kerberoast)</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
+              <input id="cfg_audit_delegation" type="checkbox" checked class="accent-indigo-600 rounded" />
+              <span>Делегирование (Unconstrained/RBCD)</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
+              <input id="cfg_audit_passwords" type="checkbox" checked class="accent-indigo-600 rounded" />
+              <span>Парольная политика (FGPP / Lockout)</span>
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
+              <input id="cfg_audit_smb" type="checkbox" checked class="accent-indigo-600 rounded" />
+              <span>Проверка SMB Signing (NTLM Relay)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="pt-2 border-t border-slate-800 flex items-center justify-between">
+          <button type="button" onclick="saveOnlyConfig()"
+            class="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 transition text-xs">
+            Сохранить параметры
+          </button>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="closeTargetModal()"
+              class="px-3 py-1.5 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition text-xs">
+              Отмена
+            </button>
+            <button type="submit"
+              class="px-3.5 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow-sm transition text-xs">
+              Применить и сканировать
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модальное окно детализации находки -->
+  <div id="detailModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-5 shadow-2xl relative">
+      <button onclick="closeDetailModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white text-lg p-1">&times;</button>
+      
+      <div class="flex items-center gap-2.5 mb-3">
+        <span id="modalSeverityBadge" class="text-[10px] px-2 py-0.5 rounded font-mono font-bold uppercase"></span>
+        <h3 id="modalTitle" class="text-sm font-semibold text-white"></h3>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-2 bg-slate-950 p-2.5 rounded-md border border-slate-800">
+          <div>
+            <span class="text-slate-500 block uppercase font-mono text-[10px]">Объект</span>
+            <span id="modalUser" class="font-mono text-slate-200"></span>
+          </div>
+          <div>
+            <span class="text-slate-500 block uppercase font-mono text-[10px]">Категория</span>
+            <span id="modalCategory" class="font-mono text-indigo-400"></span>
+          </div>
+        </div>
+
+        <div>
+          <span class="text-slate-400 block font-medium mb-1">Механика уязвимости:</span>
+          <div id="modalDesc" class="p-2.5 rounded-md bg-slate-950 border border-slate-800 text-slate-300 leading-relaxed font-sans"></div>
+        </div>
+
+        <div>
+          <span class="text-slate-400 block font-medium mb-1">Рекомендация по устранению:</span>
+          <div id="modalRem" class="p-2.5 rounded-md bg-slate-950 border border-indigo-950/60 text-indigo-300 font-mono text-[11px] leading-relaxed"></div>
+        </div>
+      </div>
+
+      <div class="mt-4 flex justify-end">
+        <button onclick="closeDetailModal()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded-md">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="border-t border-slate-800/60 bg-slate-950 py-3 text-center text-[11px] text-slate-500 font-mono">
+    Active Directory Attack Path Scanner &bull; 2026
+  </footer>
+
+  <script>
+    let currentFindings = [];
+    let currentDiscoveredHosts = [];
+    let currentFilter = 'all';
+    let pollInterval = null;
+    let cachedConfig = null;
+    let isManualUnlocked = false;
+
+    const $ = id => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function setQuickScope(val) {
+      $('cfg_target_scope').value = val;
+    }
+
+    function toggleManualFields(forceState = null) {
+      isManualUnlocked = forceState !== null ? forceState : !isManualUnlocked;
+      
+      const fields = [$('cfg_dc_ip'), $('cfg_domain'), $('cfg_search_base'), $('cfg_ldap_port')];
+      const lockText = $('lockText');
+
+      if (isManualUnlocked) {
+        fields.forEach(f => {
+          f.readOnly = false;
+          f.classList.remove('cursor-not-allowed', 'text-slate-400', 'bg-slate-900/60');
+          f.classList.add('cursor-text', 'text-slate-100', 'bg-slate-950', 'border-indigo-500');
+        });
+        lockText.textContent = 'Заблокировать';
+      } else {
+        fields.forEach(f => {
+          f.readOnly = true;
+          f.classList.remove('cursor-text', 'text-slate-100', 'bg-slate-950', 'border-indigo-500');
+          f.classList.add('cursor-not-allowed', 'text-slate-400', 'bg-slate-900/60');
+        });
+        lockText.textContent = 'Разблокировать для правки';
+      }
+    }
+
+    async function performAutoDiscovery() {
+      const scope = $('cfg_target_scope').value.trim();
+      const statusEl = $('discoveryStatusAlert');
+      const btnSpinner = $('discoverSpinner');
+      const btnIcon = $('discoverIcon');
+      const btnText = $('discoverText');
+      const discoverBtn = $('discoverBtn');
+
+      if (!scope) {
+        statusEl.className = 'p-2.5 rounded-md border bg-amber-950/40 border-amber-800 text-amber-300 text-xs font-mono';
+        statusEl.textContent = 'Укажите целевой домен (diplom.local) или IP (192.168.10.10).';
+        statusEl.classList.remove('hidden');
+        return;
+      }
+
+      discoverBtn.disabled = true;
+      btnSpinner.classList.remove('hidden');
+      btnIcon.classList.add('hidden');
+      btnText.textContent = 'Разведка...';
+
+      statusEl.className = 'p-2.5 rounded-md border bg-slate-900 border-slate-700 text-slate-300 text-xs font-mono flex items-center gap-2';
+      statusEl.innerHTML = '<span class="animate-spin text-indigo-400">&bull;</span> Поиск контроллера домена через DNS SRV и RootDSE...';
+      statusEl.classList.remove('hidden');
+
+      try {
+        const res = await fetch('/api/discover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ target_scope: scope }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.detail || 'Не удалось обнаружить контроллер домена.');
+        }
+
+        $('cfg_dc_ip').value = data.dc_ip || '';
+        $('cfg_domain').value = data.domain || '';
+        $('cfg_search_base').value = data.search_base || '';
+
+        toggleManualFields(false);
+
+        const autoClasses = 'w-full bg-slate-950 border border-emerald-700/60 rounded-md px-2.5 py-1.5 text-emerald-300 font-mono text-xs cursor-not-allowed transition';
+        $('cfg_dc_ip').className = autoClasses;
+        $('cfg_domain').className = autoClasses;
+        $('cfg_search_base').className = autoClasses;
+
+        if (data.discovered_hosts && data.discovered_hosts.length > 0) {
+          currentDiscoveredHosts = data.discovered_hosts;
+          renderDiscoveredHosts(currentDiscoveredHosts, data.target_scope);
+        }
+
+        statusEl.className = 'p-2.5 rounded-md border bg-emerald-950/40 border-emerald-800 text-emerald-300 text-xs font-mono space-y-1';
+        statusEl.innerHTML = `
+          <div>Обнаружен DC: <b>${esc(data.dc_ip)}</b> (${esc(data.hostname || data.domain)})</div>
+          <div class="text-slate-400 text-[11px]">Search Base: ${esc(data.search_base)} &bull; Службы: ${esc((data.services || []).join(', '))}</div>
+        `;
+      } catch (err) {
+        statusEl.className = 'p-2.5 rounded-md border bg-rose-950/40 border-rose-800 text-rose-300 text-xs font-mono';
+        statusEl.textContent = 'Ошибка разведки: ' + err.message;
+      } finally {
+        discoverBtn.disabled = false;
+        btnSpinner.classList.add('hidden');
+        btnIcon.classList.remove('hidden');
+        btnText.textContent = 'Выполнить разведку';
+      }
+    }
+
+    function setScanMode(mode) {
+      if (mode === 'unauthenticated') {
+        $('modeUnauthRadio').checked = true;
+        $('modeAuthRadio').checked = false;
+        $('cardModeUnauth').className = 'border border-indigo-500 bg-indigo-950/20 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2';
+        $('cardModeAuth').className = 'border border-slate-800 bg-slate-900/40 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2 opacity-60';
+        $('unauthNote').classList.remove('hidden');
+        $('credentialsSection').classList.add('opacity-40');
+      } else {
+        $('modeAuthRadio').checked = true;
+        $('modeUnauthRadio').checked = false;
+        $('cardModeAuth').className = 'border border-indigo-500 bg-indigo-950/20 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2';
+        $('cardModeUnauth').className = 'border border-slate-800 bg-slate-900/40 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2 opacity-60';
+        $('unauthNote').classList.add('hidden');
+        $('credentialsSection').classList.remove('opacity-40');
+      }
+    }
+
+    async function loadConfig() {
+      try {
+        const res = await fetch('/api/config');
+        if (res.ok) {
+          cachedConfig = await res.json();
+          updateTargetUI(cachedConfig);
+          populateTargetForm(cachedConfig);
+        }
+      } catch (e) {
+        console.warn('Не удалось загрузить параметры:', e);
+      }
+    }
+
+    function updateTargetUI(cfg) {
+      const modeDot = $('modeBadgeDot');
+      const modeText = $('modeBadgeText');
+      const targetDot = $('targetBadgeDot');
+      const targetText = $('targetBadgeText');
+
+      if (cfg.scan_mode === 'unauthenticated') {
+        modeDot.className = 'w-1.5 h-1.5 rounded-full bg-cyan-400';
+        modeText.textContent = 'Blackbox';
+      } else {
+        modeDot.className = 'w-1.5 h-1.5 rounded-full bg-indigo-400';
+        modeText.textContent = 'Authenticated';
+      }
+
+      const activeScope = cfg.target_scope || cfg.dc_ip || 'Target Scope';
+      targetDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+      targetText.textContent = activeScope;
+
+      $('statModeText').textContent = cfg.scan_mode === 'unauthenticated' ? 'Blackbox Recon' : 'Authenticated Audit';
+    }
+
+    function populateTargetForm(cfg) {
+      $('cfg_target_scope').value = cfg.target_scope || cfg.dc_ip || '';
+      $('cfg_dc_ip').value = cfg.dc_ip || '';
+      $('cfg_domain').value = cfg.domain || '';
+      $('cfg_search_base').value = cfg.search_base || '';
+      $('cfg_username').value = cfg.username || '';
+      $('cfg_ldap_port').value = cfg.ldap_port || 389;
+      $('cfg_use_ssl').checked = !!cfg.use_ssl;
+
+      $('cfg_audit_accounts').checked = cfg.audit_accounts !== false;
+      $('cfg_audit_delegation').checked = cfg.audit_delegation !== false;
+      $('cfg_audit_passwords').checked = cfg.audit_passwords !== false;
+      $('cfg_audit_smb').checked = cfg.audit_smb !== false;
+
+      setScanMode(cfg.scan_mode || 'authenticated');
+
+      if (cfg.has_password) {
+        $('hasPwdBadge').classList.remove('hidden');
+      } else {
+        $('hasPwdBadge').classList.add('hidden');
+      }
+    }
+
+    function openTargetModal() {
+      if (cachedConfig) populateTargetForm(cachedConfig);
+      $('targetModal').classList.remove('hidden');
+    }
+
+    function closeTargetModal() {
+      $('targetModal').classList.add('hidden');
+    }
+
+    function getTargetPayloadFromForm() {
+      const isUnauth = $('modeUnauthRadio').checked;
+
+      return {
+        target_scope: $('cfg_target_scope').value.trim(),
+        dc_ip: $('cfg_dc_ip').value.trim(),
+        domain: $('cfg_domain').value.trim(),
+        search_base: $('cfg_search_base').value.trim(),
+        username: $('cfg_username').value.trim(),
+        password: $('cfg_password').value,
+        ldap_port: parseInt($('cfg_ldap_port').value, 10) || 389,
+        use_ssl: $('cfg_use_ssl').checked,
+        use_mock: false,
+        scan_mode: isUnauth ? 'unauthenticated' : 'authenticated',
+        audit_accounts: $('cfg_audit_accounts').checked,
+        audit_delegation: $('cfg_audit_delegation').checked,
+        audit_passwords: $('cfg_audit_passwords').checked,
+        audit_smb: $('cfg_audit_smb').checked,
+      };
+    }
+
+    async function saveOnlyConfig() {
+      const payload = getTargetPayloadFromForm();
+      try {
+        const res = await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          cachedConfig = data.config;
+          updateTargetUI(cachedConfig);
+          closeTargetModal();
+          showStatusAlert('done', 'Параметры сохранены', `Цель: ${cachedConfig.target_scope || cachedConfig.dc_ip}`);
+        }
+      } catch (e) {
+        alert('Ошибка сохранения: ' + e.message);
+      }
+    }
+
+    async function saveAndRunScan(e) {
+      e.preventDefault();
+      const payload = getTargetPayloadFromForm();
+      closeTargetModal();
+      await triggerScan(payload);
+    }
+
+    function setLoading(isLoading) {
+      const btn = $('scanBtn');
+      const spinner = $('btnSpinner');
+      const icon = $('btnIcon');
+      const text = $('btnText');
+
+      btn.disabled = isLoading;
+      if (isLoading) {
+        spinner.classList.remove('hidden');
+        icon.classList.add('hidden');
+        text.textContent = 'Аудит...';
+      } else {
+        spinner.classList.add('hidden');
+        icon.classList.remove('hidden');
+        text.textContent = 'Запустить аудит';
+      }
+    }
+
+    function showStatusAlert(type, title, message, meta = '') {
+      const alert = $('statusAlert');
+      const icon = $('statusIcon');
+      const t = $('statusTitle');
+      const m = $('statusMsg');
+      const metaEl = $('statusMeta');
+
+      alert.classList.remove('hidden', 'bg-blue-950/40', 'border-blue-900', 'bg-rose-950/40', 'border-rose-900', 'bg-emerald-950/40', 'border-emerald-900');
+
+      if (type === 'running') {
+        alert.classList.add('bg-blue-950/40', 'border-blue-900');
+        icon.className = 'w-2 h-2 rounded-full bg-blue-400 animate-pulse';
+      } else if (type === 'error') {
+        alert.classList.add('bg-rose-950/40', 'border-rose-900');
+        icon.className = 'w-2 h-2 rounded-full bg-rose-500';
+      } else if (type === 'done') {
+        alert.classList.add('bg-emerald-950/40', 'border-emerald-900');
+        icon.className = 'w-2 h-2 rounded-full bg-emerald-500';
+      }
+
+      t.textContent = title;
+      m.textContent = message;
+      metaEl.textContent = meta;
+    }
+
+    function updateKPIs(data) {
+      $('statTotal').textContent = data.total ?? '0';
+      $('statVuln').textContent = data.critical_count ?? '0';
+      $('statWarnings').textContent = (data.high_count || 0) + (data.medium_count || 0);
+      $('statSafe').textContent = data.safe ?? '0';
+
+      $('countAll').textContent = data.total ?? '0';
+      $('countVuln').textContent = data.vulnerable ?? '0';
+      $('countCrit').textContent = data.critical_count ?? '0';
+      $('countSafe').textContent = data.safe ?? '0';
+    }
+
+    function renderDiscoveredHosts(hosts, scope) {
+      const sec = $('discoveredHostsSection');
+      const grid = $('discoveredHostsGrid');
+      const countBadge = $('discoveredCountBadge');
+      const meta = $('scopeLabelMeta');
+
+      if (!hosts || hosts.length === 0) {
+        sec.classList.add('hidden');
+        return;
+      }
+
+      sec.classList.remove('hidden');
+      countBadge.textContent = `${hosts.length} хост(ов)`;
+      meta.textContent = scope ? `Область: ${scope}` : '';
+
+      grid.innerHTML = hosts.map(h => {
+        const isDc = !!h.is_dc;
+        const dcBadge = isDc
+          ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-amber-950 text-amber-300 border border-amber-800">Domain Controller</span>`
+          : `<span class="px-1.5 py-0.5 rounded text-[10px] font-mono text-slate-400 bg-slate-800 border border-slate-700">Host</span>`;
+
+        const portsHtml = (h.services || []).map(svc => `
+          <span class="px-1 py-0.2 rounded bg-slate-900 border border-slate-800 font-mono text-[10px] text-slate-400">${esc(svc)}</span>
+        `).join('');
+
+        return `
+          <div class="bg-slate-950 border ${isDc ? 'border-amber-900/60' : 'border-slate-800'} rounded p-2.5 space-y-1.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="font-mono font-semibold text-slate-100 text-xs">${esc(h.ip)}</span>
+                ${h.hostname ? `<div class="text-[11px] text-slate-400 font-mono">${esc(h.hostname)}</div>` : ''}
+              </div>
+              ${dcBadge}
+            </div>
+            <div class="flex items-center gap-1 flex-wrap pt-1 border-t border-slate-900">
+              ${portsHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderTable() {
+      const tbody = $('resultsBody');
+      const query = $('searchInput').value.trim().toLowerCase();
+      const cat = $('categoryFilter').value;
+
+      let filtered = currentFindings.filter(f => {
+        if (currentFilter === 'vulnerable' && f.status !== 'vulnerable') return false;
+        if (currentFilter === 'critical' && f.severity !== 'critical') return false;
+        if (currentFilter === 'safe' && f.status !== 'safe') return false;
+
+        if (cat !== 'all' && (f.category || 'account') !== cat) return false;
+
+        if (query) {
+          const matchUname = (f.username || '').toLowerCase().includes(query);
+          const matchDisp = (f.display_name || '').toLowerCase().includes(query);
+          const matchVuln = (f.vulnerability || '').toLowerCase().includes(query);
+          const matchDesc = (f.description || '').toLowerCase().includes(query);
+          return matchUname || matchDisp || matchVuln || matchDesc;
+        }
+        return true;
+      });
+
+      if (!filtered || filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="text-center py-10 text-slate-500 font-mono text-xs">
+              Записей не обнаружено
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      filtered.sort((a, b) => {
+        const order = { critical: 1, high: 2, medium: 3, info: 4, safe: 5, none: 6 };
+        return (order[a.severity] || 99) - (order[b.severity] || 99);
+      });
+
+      tbody.innerHTML = filtered.map((f, idx) => {
+        const isVuln = f.status === 'vulnerable';
+        
+        let statusBadge = isVuln
+          ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono font-medium text-rose-400 bg-rose-950/50 border border-rose-900/60"><span class="w-1 h-1 rounded-full bg-rose-500"></span>Vulnerable</span>`
+          : `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono font-medium text-emerald-400 bg-emerald-950/50 border border-emerald-900/60"><span class="w-1 h-1 rounded-full bg-emerald-500"></span>Safe</span>`;
+
+        let severityBadge = '';
+        switch(f.severity) {
+          case 'critical':
+            severityBadge = '<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono text-[10px] font-bold">CRITICAL</span>';
+            break;
+          case 'high':
+            severityBadge = '<span class="px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800 font-mono text-[10px] font-bold">HIGH</span>';
+            break;
+          case 'medium':
+            severityBadge = '<span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800 font-mono text-[10px] font-medium">MEDIUM</span>';
+            break;
+          case 'info':
+            severityBadge = '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono text-[10px]">INFO</span>';
+            break;
+          default:
+            severityBadge = '<span class="text-slate-500 font-mono">—</span>';
+        }
+
+        let categoryBadge = '';
+        const categoryKey = f.category || 'account';
+        switch(categoryKey) {
+          case 'account':
+            categoryBadge = '<span class="text-slate-300 font-mono text-[11px]">User</span>';
+            break;
+          case 'delegation':
+            categoryBadge = '<span class="text-indigo-400 font-mono text-[11px]">Delegation</span>';
+            break;
+          case 'network':
+            categoryBadge = '<span class="text-cyan-400 font-mono text-[11px]">Network/SMB</span>';
+            break;
+          case 'policy':
+            categoryBadge = '<span class="text-amber-400 font-mono text-[11px]">Policy</span>';
+            break;
+          default:
+            categoryBadge = `<span class="text-slate-400 font-mono text-[11px]">${esc(categoryKey)}</span>`;
+        }
+
+        let attackPath = f.vulnerability
+          ? `<span class="font-medium text-rose-300 font-mono">${esc(f.vulnerability)}</span>`
+          : '<span class="text-slate-500 font-mono">—</span>';
+
+        return `
+          <tr class="hover:bg-slate-850/40 transition">
+            <td class="px-4 py-2.5 align-top">${categoryBadge}</td>
+            <td class="px-4 py-2.5 align-top font-mono">
+              <div class="font-semibold text-slate-100">${esc(f.username)}</div>
+              ${f.display_name && f.display_name !== f.username ? `<div class="text-[11px] text-slate-400 font-sans">${esc(f.display_name)}</div>` : ''}
+            </td>
+            <td class="px-3 py-2.5 align-top">${statusBadge}</td>
+            <td class="px-4 py-2.5 align-top">${attackPath}</td>
+            <td class="px-3 py-2.5 align-top">${severityBadge}</td>
+            <td class="px-4 py-2.5 align-top text-xs leading-relaxed text-slate-300">
+              <div>${esc(f.description)}</div>
+              ${f.remediation ? `<div class="mt-1 text-[11px] text-indigo-300 font-mono bg-indigo-950/30 p-1.5 rounded border border-indigo-900/40"><b>Fix:</b> ${esc(f.remediation)}</div>` : ''}
+            </td>
+            <td class="px-3 py-2.5 align-top text-right">
+              <button onclick="openDetailModal(${idx})" class="text-slate-400 hover:text-slate-100 p-1 transition" title="Детали">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                </svg>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    window.openDetailModal = function(index) {
+      const f = currentFindings[index];
+      if (!f) return;
+
+      $('modalUser').textContent = f.username;
+      $('modalCategory').textContent = (f.category || 'account').toUpperCase();
+      $('modalTitle').textContent = f.vulnerability || 'Параметры безопасности';
+      $('modalDesc').textContent = f.description || 'Описание отсутствует.';
+      $('modalRem').textContent = f.remediation || 'Специальных действий не требуется.';
+
+      const badge = $('modalSeverityBadge');
+      badge.textContent = (f.severity || 'safe').toUpperCase();
+      badge.className = 'text-[10px] px-2 py-0.5 rounded font-mono font-bold uppercase ' + 
+        (f.severity === 'critical' ? 'bg-rose-950 text-rose-300 border border-rose-800' :
+         f.severity === 'high' ? 'bg-orange-950 text-orange-300 border border-orange-800' :
+         f.severity === 'medium' ? 'bg-amber-950 text-amber-300 border border-amber-800' :
+         'bg-slate-800 text-slate-300 border border-slate-700');
+
+      $('detailModal').classList.remove('hidden');
+    }
+
+    function closeDetailModal() {
+      $('detailModal').classList.add('hidden');
+    }
+
+    async function fetchResults() {
+      try {
+        const res = await fetch('/api/results');
+        if (res.ok) {
+          const data = await res.json();
+          currentFindings = data.findings || [];
+          currentDiscoveredHosts = data.discovered_hosts || [];
+          updateKPIs(data);
+          renderDiscoveredHosts(currentDiscoveredHosts, data.target_scope);
+          renderTable();
+          return data;
+        }
+      } catch (e) {
+        console.error('Ошибка получения результатов:', e);
+      }
+      return null;
+    }
+
+    async function triggerScan(targetConfigOverride = null) {
+      setLoading(true);
+      showStatusAlert('running', 'Аудит выполняется', 'Опрос Active Directory Domain Services...');
+      
+      try {
+        const options = {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        };
+        if (targetConfigOverride) {
+          options.body = JSON.stringify(targetConfigOverride);
+        }
+
+        const res = await fetch('/api/scan', options);
+        if (!res.ok) {
+          const errData = await res.json();
+          throw new Error(errData.detail || 'Ошибка запуска аудита');
+        }
+
+        await loadConfig();
+
+        if (pollInterval) clearInterval(pollInterval);
+        pollInterval = setInterval(pollScanStatus, 1000);
+      } catch (err) {
+        setLoading(false);
+        showStatusAlert('error', 'Ошибка инициализации', err.message);
+      }
+    }
+
+    async function pollScanStatus() {
+      try {
+        const res = await fetch('/api/status');
+        if (!res.ok) return;
+        const status = await res.json();
+
+        if (status.status === 'running') {
+          showStatusAlert('running', 'Аудит выполняется', status.progress || 'Анализ объектов каталога...');
+        } else if (status.status === 'done') {
+          clearInterval(pollInterval);
+          pollInterval = null;
+          setLoading(false);
+          const results = await fetchResults();
+          const vulnText = results ? `Найдено уязвимостей: ${results.vulnerable}` : 'Завершено';
+          showStatusAlert('done', 'Аудит завершен', `${vulnText}.`, new Date(status.finished_at).toLocaleTimeString());
+        } else if (status.status === 'error') {
+          clearInterval(pollInterval);
+          pollInterval = null;
+          setLoading(false);
+          showStatusAlert('error', 'Ошибка при сканировании', status.error || 'Неизвестная ошибка.');
+        }
+      } catch (e) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+        setLoading(false);
+        showStatusAlert('error', 'Сетевая ошибка', e.message);
+      }
+    }
+
+    document.querySelectorAll('.filter-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-tab').forEach(b => {
+          b.classList.remove('bg-indigo-600', 'text-white');
+          b.classList.add('bg-slate-850', 'text-slate-300');
+        });
+        btn.classList.add('bg-indigo-600', 'text-white');
+        btn.classList.remove('bg-slate-850', 'text-slate-300');
+
+        currentFilter = btn.dataset.filter;
+        renderTable();
+      });
+    });
+
+    $('searchInput').addEventListener('input', renderTable);
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      await loadConfig();
+      const initialData = await fetchResults();
+      if (initialData && initialData.status === 'running') {
+        setLoading(true);
+        pollInterval = setInterval(pollScanStatus, 1000);
+      }
+    });
+  </script>
+</body>
+</html>
