@@ -27,6 +27,9 @@ logging.basicConfig(
 )
 log = logging.getLogger("ad-scanner-api")
 
+from graph_routes import router as graph_router
+
+
 
 class ScanState:
     def __init__(self):
@@ -143,6 +146,7 @@ app = FastAPI(
     description="REST API для автоматизированного выявления векторов атак в Active Directory",
     version="2.0.0",
 )
+app.include_router(graph_router)
 
 app.add_middleware(
     CORSMiddleware,
