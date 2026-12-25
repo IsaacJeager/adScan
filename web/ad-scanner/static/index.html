@@ -1064,5 +1064,92 @@
       }
     });
   </script>
+
+<section id="neo4j-graph-panel" style="margin:24px auto;max-width:1200px;padding:16px;border:1px solid #334155;border-radius:10px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+    <h3 style="margin:0;font-size:18px;">Attack Paths (Neo4j)</h3>
+    <span id="graph-status" style="font-size:13px;color:#94a3b8;">Idle</span>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+    <input id="graph-filename" type="text" value="sample_ad_graph.json" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;min-width:220px;" />
+    <button id="btn-graph-ingest" type="button" style="padding:6px 12px;border-radius:6px;border:0;background:#2563eb;color:#fff;cursor:pointer;">Ingest</button>
+    <button id="btn-graph-refresh" type="button" style="padding:6px 12px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;cursor:pointer;">Refresh Paths</button>
+  </div>
+  <div id="graph-paths-summary" style="font-size:13px;color:#cbd5e1;margin-bottom:8px;"></div>
+  <div style="overflow-x:auto;">
+    <table id="graph-paths-table" style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead>
+        <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+          <th style="padding:8px;">Source</th>
+          <th style="padding:8px;">Target</th>
+          <th style="padding:8px;">Hops</th>
+          <th style="padding:8px;">Risk</th>
+          <th style="padding:8px;">Path</th>
+          <th style="padding:8px;">Edges</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+(function () {
+  const statusEl = document.getElementById("graph-status");
+  const tbody = document.querySelector("#graph-paths-table tbody");
+  const summaryEl = document.getElementById("graph-paths-summary");
+  const fileInput = document.getElementById("graph-filename");
+  if (!statusEl || !tbody || !summaryEl || !fileInput) return;
+
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+
+  async function loadPaths() {
+    statusEl.textContent = "Loading...";
+    try {
+      const res = await fetch("/api/graph/paths?max_hops=6&limit=25");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const paths = Array.isArray(data.paths) ? data.paths : [];
+      summaryEl.textContent = `Paths: ${data.count ?? paths.length}`;
+      tbody.innerHTML = paths.map((p) => `
+        <tr style="border-bottom:1px solid #1e293b;">
+          <td style="padding:8px;">${esc(p.source)}</td>
+          <td style="padding:8px;">${esc(p.target)}</td>
+          <td style="padding:8px;">${esc(p.hops)}</td>
+          <td style="padding:8px;">${Number(p.risk_score ?? 0).toFixed(1)}</td>
+          <td style="padding:8px;">${esc((p.nodes || []).join(" -> "))}</td>
+          <td style="padding:8px;">${esc((p.edges || []).join(" -> "))}</td>
+        </tr>
+      `).join("");
+      statusEl.textContent = "OK";
+    } catch (err) {
+      statusEl.textContent = "Error: " + err.message;
+    }
+  }
+
+  document.getElementById("btn-graph-ingest").addEventListener("click", async () => {
+    statusEl.textContent = "Ingesting...";
+    try {
+      const res = await fetch("/api/graph/ingest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: fileInput.value.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || ("HTTP " + res.status));
+      statusEl.textContent = `Loaded ${body.nodes_loaded}N / ${body.edges_loaded}E`;
+      await loadPaths();
+    } catch (err) {
+      statusEl.textContent = "Ingest error: " + err.message;
+    }
+  });
+
+  document.getElementById("btn-graph-refresh").addEventListener("click", loadPaths);
+  loadPaths();
+})();
+</script>
+
 </body>
 </html>
