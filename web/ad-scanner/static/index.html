@@ -1155,9 +1155,31 @@
           <th style="padding:6px;">MITRE</th>
           <th style="padding:6px;">Путей через узел</th>
           <th style="padding:6px;">Рекомендация (PowerShell / AD)</th>
+          <th style="padding:6px;">Симуляция</th>
         </tr>
       </thead>
       <tbody id="graph-choke-body"></tbody>
+    </table>
+  </div>
+
+  <!-- Результат симуляции What-If -->
+  <div id="whatif-output" style="display:none;margin-bottom:16px;padding:12px;border-radius:8px;border:1px solid #6366f1;background:#1e1b4b;color:#e0e7ff;font-size:13px;"></div>
+
+  <!-- Таблица Blast Radius (Радиус поражения) -->
+  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Радиус поражения (Blast Radius) непривилегированных объектов</h3>
+  <div style="overflow-x:auto;margin-bottom:16px;">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead>
+        <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+          <th style="padding:6px;">Объект AD</th>
+          <th style="padding:6px;">Достижимо объектов</th>
+          <th style="padding:6px;">Достижимо Tier Zero</th>
+          <th style="padding:6px;">Опасные векторы</th>
+          <th style="padding:6px;">Impact (0–10)</th>
+          <th style="padding:6px;">Симуляция</th>
+        </tr>
+      </thead>
+      <tbody id="graph-blast-body"></tbody>
     </table>
   </div>
 
@@ -1211,16 +1233,18 @@
   async function loadAllGraphData() {
     statusEl.textContent = "Загрузка данных из Neo4j...";
     try {
-      const [mRes, pRes, cRes, tRes] = await Promise.all([
+      const [mRes, pRes, cRes, tRes, bRes] = await Promise.all([
         fetch("/api/graph/metrics"),
         fetch("/api/graph/paths?max_hops=6&limit=25"),
         fetch("/api/graph/chokepoints?max_hops=6&limit=10"),
         fetch("/api/graph/topology"),
+        fetch("/api/graph/blast-radius?max_hops=6&limit=10"),
       ]);
       const m = await mRes.json();
       const p = await pRes.json();
       const c = await cRes.json();
       const t = await tRes.json();
+      const b = await bRes.json();
       lastTopology = t;
       renderGraphTopology(t);
 
@@ -1242,7 +1266,7 @@
             <td style="padding:6px;color:#38bdf8;">${escHtml((pt.edges || []).join(", "))}</td>
             <td style="padding:6px;color:#fbbf24;">${escHtml((pt.mitre_techniques || []).join(", ") || "-")}</td>
             <td style="padding:6px;">${pt.hops}</td>
-            <td style="padding:6px;font-weight:700;color:#f87171;">${pt.risk_score}</td>
+            <td style="padding:6px;font-weight:700;color:#f87171;">${pt.weighted_risk ?? pt.risk_score} / 10 <span style="font-size:10px;text-transform:uppercase;color:#fbbf24;">(${escHtml(pt.severity || "")})</span></td>
           </tr>`).join("");
       }
 
@@ -1257,7 +1281,25 @@
             <td style="padding:6px;color:#fbbf24;">${escHtml(cp.mitre_id)}</td>
             <td style="padding:6px;font-weight:700;">${cp.paths_through}</td>
             <td style="padding:6px;font-family:monospace;font-size:12px;">${escHtml(cp.remediation)}</td>
+            <td style="padding:6px;"><button type="button" class="whatif-edge-btn" data-from="${escHtml(cp.from_node)}" data-rel="${escHtml(cp.relation)}" data-to="${escHtml(cp.to_node)}" style="padding:4px 8px;border-radius:5px;border:none;background:#4f46e5;color:#fff;cursor:pointer;font-size:11px;">What-If</button></td>
           </tr>`).join("");
+      }
+
+      const bBody = document.getElementById("graph-blast-body");
+      if (bBody) {
+        if (!b.blast_radius || b.blast_radius.length === 0) {
+          bBody.innerHTML = `<tr><td colspan="6" style="padding:8px;color:#94a3b8;">Нет непривилегированных узлов с исходящими путями.</td></tr>`;
+        } else {
+          bBody.innerHTML = b.blast_radius.map(br => `
+            <tr style="border-bottom:1px solid #1e293b;">
+              <td style="padding:6px;font-weight:600;">${escHtml(br.name)}</td>
+              <td style="padding:6px;">${br.reachable_objects} (${br.domain_coverage_pct}%)</td>
+              <td style="padding:6px;color:${br.reachable_tier_zero > 0 ? '#f87171' : '#94a3b8'};font-weight:700;">${br.reachable_tier_zero} (${br.tier_zero_pct}%)</td>
+              <td style="padding:6px;color:#38bdf8;">${escHtml((br.risk_vectors || []).join(", ") || "MEMBER_OF")}</td>
+              <td style="padding:6px;font-weight:700;color:#fbbf24;">${br.impact_score} / 10</td>
+              <td style="padding:6px;"><button type="button" class="whatif-node-btn" data-node="${escHtml(br.name)}" style="padding:4px 8px;border-radius:5px;border:none;background:#0f766e;color:#fff;cursor:pointer;font-size:11px;">Изолировать</button></td>
+            </tr>`).join("");
+        }
       }
       statusEl.textContent = "Синхронизировано с Neo4j";
     } catch (e) {
@@ -1413,6 +1455,42 @@
   if (fitBtn) {
     fitBtn.addEventListener("click", () => { if (visNetwork) visNetwork.fit({ animation: true }); });
   }
+
+  async function runWhatIf(payload) {
+    const out = document.getElementById("whatif-output");
+    if (!out) return;
+    out.style.display = "block";
+    out.textContent = "Расчёт симуляции What-If...";
+    const res = await fetch("/api/graph/simulate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
+    const d = await res.json();
+    const sign = d.security_score_delta >= 0 ? "+" : "";
+    const col = d.security_score_delta > 0 ? "#4ade80" : "#fbbf24";
+    out.innerHTML = `
+      <div style="font-weight:700;margin-bottom:4px;">Симуляция «What-If»: ${escHtml(d.simulated_action)}</div>
+      <div>Индекс защищённости: <b>${d.security_score_before}</b> &rarr; <b style="color:${col};">${d.security_score_after} (${sign}${d.security_score_delta})</b></div>
+      <div>Путей к Tier Zero: <b>${d.paths_before}</b> &rarr; <b>${d.paths_after}</b> (заблокировано: <b>${d.paths_eliminated}</b> / <b>${d.paths_reduction_pct}%</b>, удалено связей: ${d.removed_edges_count})</div>
+    `;
+  }
+
+  document.getElementById("neo4j-graph-panel").addEventListener("click", ev => {
+    const edgeBtn = ev.target.closest(".whatif-edge-btn");
+    if (edgeBtn) {
+      runWhatIf({
+        from_node: edgeBtn.dataset.from,
+        relation: edgeBtn.dataset.rel,
+        to_node: edgeBtn.dataset.to,
+      });
+      return;
+    }
+    const nodeBtn = ev.target.closest(".whatif-node-btn");
+    if (nodeBtn) {
+      runWhatIf({ remove_node: nodeBtn.dataset.node });
+    }
+  });
 
   loadSnapshots().then(loadAllGraphData);
 })();
