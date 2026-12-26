@@ -214,16 +214,7 @@ def _audit_laps_and_os_inventory(conn, search_base: str, domain: str, result, Fi
             search_base=search_base,
             search_filter="(objectClass=computer)",
             search_scope=SUBTREE,
-            attributes=[
-                "sAMAccountName",
-                "dNSHostName",
-                "operatingSystem",
-                "operatingSystemVersion",
-                "userAccountControl",
-                "lastLogonTimestamp",
-                "ms-Mcs-AdmPwdExpirationTime",
-                "msLAPS-PasswordExpirationTime",
-            ],
+            attributes=["*"],
         )
         workstations = 0
         laps_enabled = 0
