@@ -709,3 +709,27 @@ def export_mitre_navigator_layer():
         media_type="application/json",
         headers={"Content-Disposition": 'attachment; filename="adscan_mitre_layer.json"'},
     )
+
+
+@router.get("/remediation-playbook.ps1")
+def export_remediation_playbook():
+    """Генерирует готовый PowerShell-скрипт исправлений с безопасным режимом -WhatIf по умолчанию."""
+    import database
+    from graph.playbook_generator import generate_remediation_playbook
+
+    latest = database.get_latest_scan() or {}
+    domain = str(latest.get("target_domain") or "diplom.local")
+    findings = latest.get("findings") or []
+    topo = get_graph_topology(limit_nodes=300)
+
+    ps1 = generate_remediation_playbook(
+        domain=domain,
+        findings=findings,
+        topo_nodes=topo.get("nodes", []),
+        topo_edges=topo.get("edges", []),
+    )
+    return Response(
+        content=ps1,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="adscan_remediation_playbook.ps1"'},
+    )
