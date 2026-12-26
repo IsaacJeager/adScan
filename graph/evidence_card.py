@@ -91,7 +91,7 @@ def build_evidence_card(
 
     return {
         "schema": "adscan.evidence_card.v1",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "domain": domain or "diplom.local",
         "object": {
             "query": object_name,
