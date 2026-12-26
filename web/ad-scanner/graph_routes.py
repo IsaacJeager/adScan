@@ -186,11 +186,21 @@ def _compute_snapshot_paths(payload: Dict[str, Any], max_hops: int = 6) -> List[
 
 
 def _security_score(paths: List[Dict[str, Any]], total_risk_edges: int) -> int:
-    """Индекс защищённости домена (0..100): экспоненциальное затухание без залипания в 0."""
-    penalty = len(paths) * 8 + sum(p["risk_score"] for p in paths) * 2 + total_risk_edges * 3
-    if penalty <= 0:
-        return 100
-    return max(1, min(100, int(round(100.0 * math.exp(-penalty / 150.0)))))
+    """Единый индекс защищённости домена (0..100), синхронизированный с What-If (risk_engine)."""
+    from graph.risk_engine import compute_security_score, score_attack_path
+
+    normalized: List[Dict[str, Any]] = []
+    for pt in paths:
+        if "weighted_risk" in pt:
+            normalized.append(pt)
+        else:
+            scored = score_attack_path(
+                pt.get("edges", []),
+                source_name=pt.get("source", ""),
+                hops=pt.get("hops"),
+            )
+            normalized.append({**pt, "weighted_risk": scored["weighted_risk"]})
+    return compute_security_score(normalized, total_risk_edges)
 
 
 @router.get("/snapshots")
@@ -218,12 +228,20 @@ def ingest_graph(req: IngestRequest) -> dict:
     finally:
         client.close()
 
+    reuse_synced = 0
+    try:
+        reuse_res = sync_password_reuse_edges()
+        reuse_synced = int(reuse_res.get("edges_created") or 0)
+    except Exception:
+        reuse_synced = 0
+
     return {
         "status": "ok",
         "file": req.filename,
         "cleared_previous": req.clear_existing,
         "nodes_loaded": len(payload["nodes"]),
-        "edges_loaded": len(payload["edges"]),
+        "edges_loaded": len(payload["edges"]) + reuse_synced,
+        "reuse_edges_synced": reuse_synced,
     }
 
 
@@ -347,7 +365,8 @@ def get_graph_metrics(max_hops: int = 6) -> dict:
 
     edges_by_type = {r["type"]: r["cnt"] for r in edge_rows}
     risk_edges = sum(cnt for t, cnt in edges_by_type.items() if t != "MEMBER_OF")
-    score = _security_score(paths, risk_edges)
+    scored_paths = get_attack_paths(max_hops=max_hops, limit=500)["paths"]
+    score = _security_score(scored_paths, risk_edges)
 
     return {
         "security_score": score,
@@ -356,7 +375,7 @@ def get_graph_metrics(max_hops: int = 6) -> dict:
         "total_edges": sum(edges_by_type.values()),
         "edges_by_type": edges_by_type,
         "attack_paths_to_tier_zero": len(paths),
-        "max_path_risk_score": max((p["risk_score"] for p in paths), default=0.0),
+        "max_path_risk_score": max((p.get("weighted_risk", p.get("risk_score", 0.0)) for p in scored_paths), default=0.0),
     }
 
 
@@ -418,6 +437,14 @@ def export_html_report(max_hops: int = 6) -> str:
     latest = database.get_latest_scan() or {}
     findings = [f for f in latest.get("findings", []) if f.get("status") == "vulnerable"]
 
+    reuse_clusters = []
+    try:
+        import proof_routes
+        proof_items = proof_routes._parse_artifacts()
+        reuse_clusters, _ = proof_routes._analyze_password_reuse(proof_items, reveal=False)
+    except Exception:
+        reuse_clusters = []
+
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     domain = html.escape(str(latest.get("target_domain") or "diplom.local"))
     dc = html.escape(str(latest.get("target_dc") or "N/A"))
@@ -448,16 +475,66 @@ def export_html_report(max_hops: int = 6) -> str:
             chain = html.escape(" -> ".join(pt.get("nodes", [])))
             edges = html.escape(", ".join(pt.get("edges", [])))
             mitre = html.escape(", ".join(pt.get("mitre_techniques", [])) or "-")
+            w_risk = pt.get("weighted_risk", pt.get("risk_score", 0))
+            sev = str(pt.get("severity") or "").upper()
+            sev_col = "#dc2626" if sev == "CRITICAL" else ("#d97706" if sev == "HIGH" else "#475569")
+            cvss_vec = html.escape(str(pt.get("cvss_vector") or ""))
+            cvss_sc = pt.get("cvss_score")
+            formula = html.escape(str(pt.get("risk_formula") or ""))
+            cvss_html = (
+                f"<div style='margin-top:3px;font-size:11px;'><b>CVSS v3.1: {cvss_sc}</b><br><code>{cvss_vec}</code></div>"
+                if cvss_vec else ""
+            )
+            formula_html = (
+                f"<div style='margin-top:2px;font-size:10px;color:#64748b;'><code>{formula}</code></div>"
+                if formula else ""
+            )
             rows.append(
                 f"<tr>"
                 f"<td>{chain}</td>"
                 f"<td>{edges}</td>"
                 f"<td>{mitre}</td>"
                 f"<td>{pt.get('hops', 0)}</td>"
-                f"<td><b>{pt.get('risk_score', 0)}</b></td>"
+                f"<td><b style='color:{sev_col};'>{w_risk} / 10 ({html.escape(sev)})</b>{cvss_html}{formula_html}</td>"
                 f"</tr>"
             )
         return "".join(rows)
+
+    def _section_password_reuse():
+        if not reuse_clusters:
+            return (
+                "<h2>2. Анализ парольной гигиены (Password Reuse)</h2>"
+                "<p style='color:#16a34a;font-size:13px;'>Совпадений NTLM-хэшей между учётными записями в артефактах верификации не выявлено.</p>"
+            )
+        rows = []
+        for cl in reuse_clusters:
+            crit = bool(cl.get("has_tier_zero"))
+            sev = "CRITICAL (Tier Zero)" if crit else "HIGH"
+            sev_col = "#dc2626" if crit else "#d97706"
+            accs = html.escape(", ".join(cl.get("accounts", [])))
+            nt_m = html.escape(str(cl.get("nt_hash") or ""))
+            remed = (
+                "Немедленно сбросить пароли всех затронутых учёток (включая Administrator/Tier Zero), "
+                "внедрить модель разделения привилегий (AD Tiering Model) и запрет переиспользования паролей."
+                if crit else
+                "Сбросить пароли затронутых учётных записей и внедрить политику уникальных паролей (Fine-Grained Password Policy)."
+            )
+            rows.append(
+                f"<tr>"
+                f"<td><b style='color:{sev_col};'>{sev}</b></td>"
+                f"<td><code>{nt_m}</code></td>"
+                f"<td><b>{cl.get('count', 0)}</b>: {accs}</td>"
+                f"<td>{html.escape(remed)}</td>"
+                f"</tr>"
+            )
+        return (
+            "<h2>2. Анализ парольной гигиены (NTLM Password Reuse)</h2>"
+            "<table><thead><tr>"
+            "<th>Критичность</th><th>Маскированный NT-хэш</th><th>Совпадающие учётные записи</th><th>Рекомендация</th>"
+            "</tr></thead><tbody>"
+            + "".join(rows)
+            + "</tbody></table>"
+        )
 
     def _row_choke():
         if not choke_data["chokepoints"]:
@@ -512,14 +589,21 @@ def export_html_report(max_hops: int = 6) -> str:
     <thead><tr><th>Цепочка узлов</th><th>Векторы (Рёбра)</th><th>MITRE ATT&amp;CK</th><th>Хопы</th><th>Risk Score</th></tr></thead>
     <tbody>{_row_paths()}</tbody>
   </table>
+  <div style="margin:-14px 0 24px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;color:#334155;">
+    <b>Методика оценки риска:</b> графовый индекс рассчитывается по формуле
+    <code>min(10, (5.5(Tier Zero) + max(w·e) + multi + unauth) × 0.93^(hops-1))</code> (для чистого <code>MEMBER_OF</code>: <code>4.8 × 0.93^(hops-1)</code>).
+    Векторы <b>CVSS v3.1</b> рассчитаны по спецификации FIRST.org (<code>AV:N</code>, <code>AC:L/H</code> по числу хопов, <code>PR:N/L/H</code> по уровню входа, <code>S:C/U</code> при пробое границы Tier Zero, <code>C:H/I:H/A:H</code>).
+  </div>
 
-  <h2>2. Приоритетные узкие горлышки (Choke Points)</h2>
+  {_section_password_reuse()}
+
+  <h2>3. Приоритетные узкие горлышки (Choke Points)</h2>
   <table>
     <thead><tr><th>Связь</th><th>Право / Вектор</th><th>MITRE</th><th>Путей через узел</th><th>Рекомендация (Remediation)</th></tr></thead>
     <tbody>{_row_choke()}</tbody>
   </table>
 
-  <h2>3. Выявленные уязвимости и мисконфигурации</h2>
+  <h2>4. Выявленные уязвимости и мисконфигурации</h2>
   <table>
     <thead><tr><th>Уровень</th><th>Объект</th><th>Уязвимость и описание</th><th>Рекомендация по устранению</th></tr></thead>
     <tbody>{_row_findings()}</tbody>
