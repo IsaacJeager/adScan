@@ -764,3 +764,20 @@ async def import_bloodhound(request: Request, filename: str = "bloodhound.json",
         "edges_imported": len(payload["edges"]),
         "ingest": ingest_res,
     }
+
+
+@router.get("/compliance")
+def get_compliance_and_history() -> dict:
+    """Возвращает матрицу соответствия CIS/NIST и динамику индекса защищённости по снимкам."""
+    import database
+    from graph.compliance_engine import build_score_history, evaluate_compliance
+
+    latest = database.get_latest_scan() or {}
+    findings = latest.get("findings") or []
+    topo = get_graph_topology(limit_nodes=300)
+    paths_data = get_attack_paths(max_hops=6, limit=50)
+    tz_paths = int(paths_data.get("count") or 0)
+
+    comp = evaluate_compliance(findings=findings, tier_zero_paths=tz_paths)
+    history = build_score_history(DATA_DIR, limit=12)
+    return {**comp, "history": history}

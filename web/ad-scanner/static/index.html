@@ -1186,6 +1186,33 @@
     </table>
   </div>
 
+  <!-- Соответствие стандартам CIS / NIST и динамика -->
+  <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin:12px 0 16px;">
+    <div style="padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 style="margin:0;font-size:14px;color:#cbd5e1;">Соответствие CIS Benchmark &amp; NIST SP 800-53</h3>
+        <span id="compliance-badge" style="font-size:13px;font-weight:700;color:#38bdf8;">—</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          <thead>
+            <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+              <th style="padding:5px;">Контроль</th>
+              <th style="padding:5px;">CIS</th>
+              <th style="padding:5px;">NIST</th>
+              <th style="padding:5px;">Статус</th>
+            </tr>
+          </thead>
+          <tbody id="compliance-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div style="padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
+      <h3 style="margin:0 0 8px;font-size:14px;color:#cbd5e1;">Динамика индекса защищённости по снимкам</h3>
+      <div id="score-trend-chart" style="color:#94a3b8;font-size:12px;">Загрузка истории...</div>
+    </div>
+  </div>
+
   <!-- Инвентарь активов и ОС AD -->
   <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Инвентарь хостов и ОС домена (Asset Inventory)</h3>
   <div style="overflow-x:auto;margin-bottom:16px;">
@@ -1269,6 +1296,11 @@
       const t = await tRes.json();
       const b = await bRes.json();
       const inv = await iRes.json();
+      let comp = { compliance_pct: 0, controls: [], history: [] };
+      try {
+        const cmpRes = await fetch("/api/graph/compliance");
+        if (cmpRes.ok) comp = await cmpRes.json();
+      } catch (_) {}
       lastTopology = t;
       renderGraphTopology(t);
 
@@ -1325,7 +1357,46 @@
             </tr>`).join("");
         }
       }
-      const invBody = document.getElementById("graph-inventory-body");
+      const cmpBadge = document.getElementById("compliance-badge");
+      const cmpBody = document.getElementById("compliance-body");
+      if (cmpBadge && cmpBody) {
+        cmpBadge.textContent = `${comp.compliance_pct ?? 0}%`;
+        const ctrls = comp.controls || [];
+        cmpBody.innerHTML = ctrls.map(r => {
+          const col = r.status === "PASS" ? "#4ade80" : (r.status === "PARTIAL" ? "#fbbf24" : "#f87171");
+          return `<tr style="border-bottom:1px solid #1e293b;">
+            <td style="padding:5px;">${escHtml(r.control)}</td>
+            <td style="padding:5px;color:#94a3b8;">${escHtml(r.cis)}</td>
+            <td style="padding:5px;color:#94a3b8;">${escHtml(r.nist)}</td>
+            <td style="padding:5px;font-weight:700;color:${col};">${escHtml(r.status)}</td>
+          </tr>`;
+        }).join("");
+      }
+      const trendEl = document.getElementById("score-trend-chart");
+      if (trendEl) {
+        const hist = comp.history || [];
+        if (hist.length < 2) {
+          trendEl.innerHTML = "Недостаточно снимков для построения графика (нужно минимум 2).";
+        } else {
+          const w = 420, h = 150, pad = 24;
+          const pts = hist.map((item, idx) => {
+            const x = pad + (idx * (w - pad * 2)) / Math.max(1, hist.length - 1);
+            const y = h - pad - ((item.security_score || 0) / 100) * (h - pad * 2);
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          }).join(" ");
+          const dots = hist.map((item, idx) => {
+            const x = pad + (idx * (w - pad * 2)) / Math.max(1, hist.length - 1);
+            const y = h - pad - ((item.security_score || 0) / 100) * (h - pad * 2);
+            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="#38bdf8"><title>${escHtml(item.snapshot)}: ${item.security_score}</title></circle>`;
+          }).join("");
+          trendEl.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
+            <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="#334155"/>
+            <polyline fill="none" stroke="#4ade80" stroke-width="2.5" points="${pts}"/>
+            ${dots}
+          </svg><div style="margin-top:6px;color:#64748b;">Снимков: ${hist.length} · Последний: <b>${hist[hist.length - 1].security_score}/100</b></div>`;
+        }
+      }
+            const invBody = document.getElementById("graph-inventory-body");
       if (invBody) {
         const hosts = (inv && inv.hosts) ? inv.hosts : [];
         if (hosts.length === 0) {
