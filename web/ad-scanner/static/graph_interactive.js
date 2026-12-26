@@ -8,8 +8,11 @@
   let origNodes = new Map();
   let origEdges = new Map();
   let isHighlighted = false;
-  let fullChainMode = true; // true = полный путь (BFS), false = только 1 хоп
+  let fullChainMode = true;
   let lastSelectedNodeId = null;
+
+  const GROUP_WORDS = /(admins|operators|controllers|users|guests|computers|group|access|owners)/i;
+  const GROUP_RIDS = /-(512|513|514|515|516|518|519|520|544|548|551|553|571|572)$/;
 
   function esc(str) {
     return String(str ?? "")
@@ -17,6 +20,52 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function isTierZeroNode(node) {
+    if (!node) return false;
+    if (/tier zero:\s*да/i.test(String(node.title || ""))) return true;
+    const orig = origNodes.get(node.id);
+    const bg = orig && orig.color && (typeof orig.color === "string" ? orig.color : orig.color.background);
+    return bg === "#ef4444" || bg === "#dc2626" || bg === "#b91c1c";
+  }
+
+  function inferKind(node) {
+    const id = String(node.id || "");
+    const label = String(node.label || "");
+    if (id.startsWith("entrypoint:")) return "Entrypoint";
+    if (label.endsWith("$") || (label.includes(".") && !label.startsWith("["))) return "Computer";
+    if (id.startsWith("S-1-5-32-") || GROUP_RIDS.test(id) || GROUP_WORDS.test(label)) return "Group";
+    return "User";
+  }
+
+  function applyLegendColors(net) {
+    const nDS = net.body.data.nodes;
+    const updates = [];
+    nDS.forEach((n) => {
+      if (isTierZeroNode(n) || String(n.id || "").startsWith("entrypoint:")) return;
+      const kind = inferKind(n);
+      if (kind === "Group") {
+        updates.push({
+          id: n.id,
+          color: {
+            background: "#9333ea",
+            border: "#c084fc",
+            highlight: { background: "#a855f7", border: "#f3e8ff" },
+          },
+        });
+      } else if (kind === "Computer") {
+        updates.push({
+          id: n.id,
+          color: {
+            background: "#0891b2",
+            border: "#22d3ee",
+            highlight: { background: "#06b6d4", border: "#cffafe" },
+          },
+        });
+      }
+    });
+    if (updates.length) nDS.update(updates);
   }
 
   function snapshotOriginals(net) {
@@ -46,6 +95,7 @@
     if (!activeNet || !isHighlighted) return;
     activeNet.body.data.nodes.update(Array.from(origNodes.values()));
     activeNet.body.data.edges.update(Array.from(origEdges.values()));
+    activeNet.unselectAll();
     isHighlighted = false;
     lastSelectedNodeId = null;
     setBanner("Подсветка сброшена. Кликните по узлу на графе или по строке в таблице ниже.");
@@ -81,6 +131,12 @@
       </div>
     `;
     container.insertAdjacentElement("afterend", box);
+
+    // Скрываем старую дублирующую строку "Узел: ... | Типы: ADObject", если она идёт сразу ниже
+    const nextEl = box.nextElementSibling;
+    if (nextEl && (nextEl.id === "graph-node-info" || /Узел:|Кликните по узлу/i.test(nextEl.textContent || ""))) {
+      nextEl.style.display = "none";
+    }
 
     document.getElementById("adscan-toggle-mode").addEventListener("click", () => {
       fullChainMode = !fullChainMode;
@@ -121,16 +177,17 @@
     nDS.forEach((n) => {
       if (nodeSet.has(n.id)) {
         const isPrimary = primSet.has(n.id);
-        const isTierZero = String(n.title || "").includes("Tier Zero: Да");
+        const isTZ = isTierZeroNode(n);
+        const pal = isPrimary
+          ? { background: "#dc2626", border: "#fbbf24", highlight: { background: "#dc2626", border: "#fbbf24" } }
+          : isTZ
+          ? { background: "#b91c1c", border: "#f87171", highlight: { background: "#b91c1c", border: "#fca5a5" } }
+          : { background: "#1d4ed8", border: "#38bdf8", highlight: { background: "#2563eb", border: "#7dd3fc" } };
         nodeUpdates.push({
           id: n.id,
           opacity: 1,
-          borderWidth: isPrimary || isTierZero ? 4 : 3,
-          color: isPrimary
-            ? { background: "#dc2626", border: "#fbbf24" }
-            : isTierZero
-            ? { background: "#b91c1c", border: "#f87171" }
-            : { background: "#1d4ed8", border: "#38bdf8" },
+          borderWidth: isPrimary || isTZ ? 4 : 3,
+          color: pal,
           font: { color: "#ffffff", size: 13 },
         });
       } else {
@@ -138,7 +195,7 @@
           id: n.id,
           opacity: 0.16,
           borderWidth: 1,
-          color: { background: "#1e293b", border: "#334155" },
+          color: { background: "#1e293b", border: "#334155", highlight: { background: "#1e293b", border: "#334155" } },
           font: { color: "rgba(148,163,184,0.25)" },
         });
       }
@@ -215,7 +272,7 @@
     const visitedDepth = new Map([[nodeId, 0]]);
     const queue = [nodeId];
     const chainEdgeIds = new Set();
-    const hopSteps = new Map(); // hop -> array of html strings
+    const hopSteps = new Map();
     const tierZeroReached = [];
 
     while (queue.length > 0) {
@@ -246,7 +303,7 @@
 
         if (!visitedDepth.has(nextId)) {
           visitedDepth.set(nextId, nextHop);
-          if (String(nextNode.title || "").includes("Tier Zero: Да")) {
+          if (isTierZeroNode(nextNode)) {
             tierZeroReached.push(nextNode.label || nextId);
           }
           queue.push(nextId);
@@ -254,7 +311,6 @@
       }
     }
 
-    // В режиме 1 хоп также подсвечиваем прямые входящие рёбра
     if (!fullChainMode) {
       eDS.forEach((e) => {
         if (e.to === nodeId) {
@@ -274,13 +330,18 @@
       .join("");
 
     const reachableCount = Array.from(visitedDepth.values()).filter((d) => d > 0).length;
+    const startIsTZ = isTierZeroNode(startNode);
+    const kindLabel = inferKind(startNode);
     const tzBadge = tierZeroReached.length
-      ? `<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#7f1d1d;color:#fecaca;font-size:11px;font-weight:700;">Достижимо Tier Zero: ${esc(tierZeroReached.join(", "))}</span>`
+      ? `<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#7f1d1d;color:#fecaca;font-size:11px;font-weight:700;">Достижимо Tier Zero (${tierZeroReached.length}): ${esc(tierZeroReached.slice(0, 4).join(", "))}${tierZeroReached.length > 4 ? "…" : ""}</span>`
+      : startIsTZ
+      ? `<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#7f1d1d;color:#fecaca;font-size:11px;font-weight:700;">Объект Tier Zero</span>`
       : `<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#1e293b;color:#94a3b8;font-size:11px;">Tier Zero не достижим из этой цепочки</span>`;
 
     const html = `
       <div style="margin-bottom:6px;">
         <span style="font-size:14px;font-weight:700;color:#f8fafc;">${esc(startNode.label || startNode.id)}</span>
+        <span style="margin-left:6px;padding:1px 6px;border-radius:4px;background:#1e293b;color:#38bdf8;font-size:11px;">${esc(kindLabel)}</span>
         <span style="margin-left:8px;font-size:11px;color:#94a3b8;font-family:monospace;">ID: ${esc(startNode.id)}</span>
         ${tzBadge}
       </div>
@@ -373,6 +434,7 @@
   window.vis.Network = function (container, data, options) {
     const net = new OriginalNetwork(container, data, options);
     activeNet = net;
+    applyLegendColors(net);
     snapshotOriginals(net);
     ensureInspectorUI(container);
     attachTableDelegation();
