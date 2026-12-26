@@ -242,6 +242,8 @@ def get_attack_paths(max_hops: int = 6, limit: int = 25, include_tier_zero_sourc
     finally:
         client.close()
 
+    from graph.risk_engine import score_attack_path
+
     for p in paths:
         mitre_tags = []
         for edge_type in p.get("edges", []):
@@ -249,7 +251,11 @@ def get_attack_paths(max_hops: int = 6, limit: int = 25, include_tier_zero_sourc
             if info and info["mitre_id"] not in mitre_tags:
                 mitre_tags.append(info["mitre_id"])
         p["mitre_techniques"] = mitre_tags
+        scored = score_attack_path(p.get("edges", []), source_name=p.get("source", ""), hops=p.get("hops"))
+        p["weighted_risk"] = scored["weighted_risk"]
+        p["severity"] = scored["severity"]
 
+    paths.sort(key=lambda x: (-x.get("weighted_risk", 0), x.get("hops", 99)))
     return {"count": len(paths), "paths": paths}
 
 
@@ -569,4 +575,39 @@ def export_drawio_diagram(include_all: bool = False):
         content=xml,
         media_type="application/xml",
         headers={"Content-Disposition": 'attachment; filename="adscan_topology.drawio"'},
+    )
+
+
+class WhatIfRequest(BaseModel):
+    from_node: str | None = None
+    relation: str | None = None
+    to_node: str | None = None
+    remove_node: str | None = None
+    max_hops: int = 6
+
+
+@router.get("/blast-radius")
+def get_blast_radius(max_hops: int = 6, limit: int = 12) -> dict:
+    """Рассчитывает радиус поражения (Blast Radius) для непривилегированных узлов AD."""
+    from graph.risk_engine import compute_blast_radius
+
+    topo = get_graph_topology(limit_nodes=300)
+    rows = compute_blast_radius(topo["nodes"], topo["edges"], max_hops=max_hops, limit=limit)
+    return {"count": len(rows), "blast_radius": rows}
+
+
+@router.post("/simulate")
+def simulate_remediation(req: WhatIfRequest) -> dict:
+    """Интерактивный симулятор 'What-If': оценивает эффект закрытия выбранной связи или узла."""
+    from graph.risk_engine import simulate_what_if
+
+    topo = get_graph_topology(limit_nodes=300)
+    return simulate_what_if(
+        topo["nodes"],
+        topo["edges"],
+        remove_from=req.from_node,
+        remove_relation=req.relation,
+        remove_to=req.to_node,
+        remove_node=req.remove_node,
+        max_hops=req.max_hops,
     )
