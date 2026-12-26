@@ -8,6 +8,8 @@
   let origNodes = new Map();
   let origEdges = new Map();
   let isHighlighted = false;
+  let fullChainMode = true; // true = полный путь (BFS), false = только 1 хоп
+  let lastSelectedNodeId = null;
 
   function esc(str) {
     return String(str ?? "")
@@ -20,9 +22,7 @@
   function snapshotOriginals(net) {
     origNodes = new Map();
     origEdges = new Map();
-    const nDS = net.body.data.nodes;
-    const eDS = net.body.data.edges;
-    nDS.forEach((n) => {
+    net.body.data.nodes.forEach((n) => {
       origNodes.set(n.id, {
         id: n.id,
         color: n.color,
@@ -31,7 +31,7 @@
         opacity: n.opacity ?? 1,
       });
     });
-    eDS.forEach((e) => {
+    net.body.data.edges.forEach((e) => {
       origEdges.set(e.id, {
         id: e.id,
         color: e.color,
@@ -44,12 +44,18 @@
 
   function resetHighlight() {
     if (!activeNet || !isHighlighted) return;
-    const nDS = activeNet.body.data.nodes;
-    const eDS = activeNet.body.data.edges;
-    nDS.update(Array.from(origNodes.values()));
-    eDS.update(Array.from(origEdges.values()));
+    activeNet.body.data.nodes.update(Array.from(origNodes.values()));
+    activeNet.body.data.edges.update(Array.from(origEdges.values()));
     isHighlighted = false;
+    lastSelectedNodeId = null;
     setBanner("Подсветка сброшена. Кликните по узлу на графе или по строке в таблице ниже.");
+  }
+
+  function updateModeButton() {
+    const btn = document.getElementById("adscan-toggle-mode");
+    if (!btn) return;
+    btn.textContent = fullChainMode ? "Режим: Полная цепочка (BFS)" : "Режим: Только 1 хоп";
+    btn.style.background = fullChainMode ? "#0369a1" : "#334155";
   }
 
   function ensureInspectorUI(container) {
@@ -63,24 +69,29 @@
       "background:#0f172a;color:#e2e8f0;font-size:13px;line-height:1.45;";
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
-        <span style="font-weight:700;color:#38bdf8;">Инспектор узла &amp; Подсветка путей</span>
-        <div style="display:flex;gap:8px;">
+        <span style="font-weight:700;color:#38bdf8;">Инспектор узла &amp; Подсветка полных путей</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="adscan-toggle-mode" style="padding:4px 10px;border-radius:5px;border:1px solid #38bdf8;background:#0369a1;color:#fff;cursor:pointer;font-size:12px;font-weight:600;">Режим: Полная цепочка (BFS)</button>
           <button type="button" id="adscan-reset-hl" style="padding:4px 10px;border-radius:5px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:12px;">Сбросить подсветку</button>
           <button type="button" id="adscan-fit-all" style="padding:4px 10px;border-radius:5px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:12px;">Показать весь граф</button>
         </div>
       </div>
       <div id="adscan-inspector-body" style="color:#94a3b8;">
-        Кликните по любому узлу на графе или по строке в таблицах (Пути атаки, Choke Points, Blast Radius), чтобы подсветить цепочку.
+        Кликните по любому узлу на графе — система автоматически проследит и подсветит всю достижимую цепочку вперёд (Хоп 1 &rarr; Хоп 2 &rarr; ...).
       </div>
     `;
     container.insertAdjacentElement("afterend", box);
 
+    document.getElementById("adscan-toggle-mode").addEventListener("click", () => {
+      fullChainMode = !fullChainMode;
+      updateModeButton();
+      if (lastSelectedNodeId) inspectNode(lastSelectedNodeId);
+    });
     document.getElementById("adscan-reset-hl").addEventListener("click", resetHighlight);
     document.getElementById("adscan-fit-all").addEventListener("click", () => {
       if (activeNet) activeNet.fit({ animation: { duration: 400 } });
     });
 
-    // Подсветка курсора на кликабельных строках таблиц
     if (!document.getElementById("adscan-interactive-style")) {
       const st = document.createElement("style");
       st.id = "adscan-interactive-style";
@@ -108,25 +119,27 @@
 
     const nodeUpdates = [];
     nDS.forEach((n) => {
-      const orig = origNodes.get(n.id) || {};
       if (nodeSet.has(n.id)) {
         const isPrimary = primSet.has(n.id);
+        const isTierZero = String(n.title || "").includes("Tier Zero: Да");
         nodeUpdates.push({
           id: n.id,
           opacity: 1,
-          borderWidth: isPrimary ? 4 : 3,
+          borderWidth: isPrimary || isTierZero ? 4 : 3,
           color: isPrimary
             ? { background: "#dc2626", border: "#fbbf24" }
+            : isTierZero
+            ? { background: "#b91c1c", border: "#f87171" }
             : { background: "#1d4ed8", border: "#38bdf8" },
           font: { color: "#ffffff", size: 13 },
         });
       } else {
         nodeUpdates.push({
           id: n.id,
-          opacity: 0.18,
+          opacity: 0.16,
           borderWidth: 1,
           color: { background: "#1e293b", border: "#334155" },
-          font: { color: "rgba(148,163,184,0.28)" },
+          font: { color: "rgba(148,163,184,0.25)" },
         });
       }
     });
@@ -134,18 +147,26 @@
     const edgeUpdates = [];
     eDS.forEach((e) => {
       if (edgeSet.has(e.id)) {
+        const isMembership = String(e.label || "").toUpperCase() === "MEMBER_OF";
         edgeUpdates.push({
           id: e.id,
-          width: 3.5,
-          color: { color: "#ef4444", highlight: "#f87171" },
-          font: { color: "#fca5a5", size: 11, strokeWidth: 2, strokeColor: "#0f172a" },
+          width: isMembership ? 2.6 : 3.8,
+          color: isMembership
+            ? { color: "#38bdf8", highlight: "#7dd3fc" }
+            : { color: "#ef4444", highlight: "#f87171" },
+          font: {
+            color: isMembership ? "#bae6fd" : "#fca5a5",
+            size: 11,
+            strokeWidth: 2,
+            strokeColor: "#0f172a",
+          },
         });
       } else {
         edgeUpdates.push({
           id: e.id,
           width: 1,
-          color: { color: "rgba(100,116,139,0.14)" },
-          font: { color: "rgba(148,163,184,0.12)" },
+          color: { color: "rgba(100,116,139,0.12)" },
+          font: { color: "rgba(148,163,184,0.10)" },
         });
       }
     });
@@ -173,84 +194,113 @@
 
   function inspectNode(nodeId) {
     if (!activeNet) return;
+    lastSelectedNodeId = nodeId;
     const nDS = activeNet.body.data.nodes;
     const eDS = activeNet.body.data.edges;
-    const node = nDS.get(nodeId);
-    if (!node) return;
+    const startNode = nDS.get(nodeId);
+    if (!startNode) return;
 
-    const incoming = [];
-    const outgoing = [];
-    const neighborIds = [nodeId];
-    const relEdgeIds = [];
-
-    eDS.forEach((e) => {
-      if (e.from === nodeId) {
-        const target = nDS.get(e.to);
-        outgoing.push(`${esc(e.label || "EDGE")} &rarr; <b>${esc(target ? target.label : e.to)}</b>`);
-        neighborIds.push(e.to);
-        relEdgeIds.push(e.id);
-      } else if (e.to === nodeId) {
-        const src = nDS.get(e.from);
-        incoming.push(`<b>${esc(src ? src.label : e.from)}</b> &rarr; ${esc(e.label || "EDGE")}`);
-        neighborIds.push(e.from);
-        relEdgeIds.push(e.id);
-      }
-    });
-
-    const titleText = esc(node.title || "");
-    const html = `
-      <div style="margin-bottom:6px;">
-        <span style="font-size:14px;font-weight:700;color:#f8fafc;">${esc(node.label || node.id)}</span>
-        <span style="margin-left:8px;font-size:11px;color:#94a3b8;font-family:monospace;">ID: ${esc(node.id)}</span>
-        ${titleText ? `<div style="font-size:12px;color:#cbd5e1;margin-top:2px;">${titleText}</div>` : ""}
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <div>
-          <div style="color:#94a3b8;font-size:11px;text-transform:uppercase;margin-bottom:3px;">Исходящие связи (${outgoing.length})</div>
-          <div style="font-size:12px;">${outgoing.length ? outgoing.slice(0, 8).join("<br>") : "<span style='color:#64748b;'>Нет</span>"}</div>
-        </div>
-        <div>
-          <div style="color:#94a3b8;font-size:11px;text-transform:uppercase;margin-bottom:3px;">Входящие связи (${incoming.length})</div>
-          <div style="font-size:12px;">${incoming.length ? incoming.slice(0, 8).join("<br>") : "<span style='color:#64748b;'>Нет</span>"}</div>
-        </div>
-      </div>
-    `;
-    highlightSubset(neighborIds, relEdgeIds, [nodeId], html);
-  }
-
-  function highlightBlastFromNode(nodeName) {
-    if (!activeNet) return;
-    const map = getLabelToIdMap();
-    const startId = map.get(nodeName.toLowerCase());
-    if (!startId) return;
-
-    const eDS = activeNet.body.data.edges;
     const adj = new Map();
+    const incoming = [];
     eDS.forEach((e) => {
       if (!adj.has(e.from)) adj.set(e.from, []);
       adj.get(e.from).push(e);
+      if (e.to === nodeId) {
+        const src = nDS.get(e.from);
+        incoming.push(`<b>${esc(src ? src.label : e.from)}</b> &mdash;[${esc(e.label || "EDGE")}]&rarr;`);
+      }
     });
 
-    const visited = new Set([startId]);
-    const edgeIds = [];
-    const queue = [startId];
+    const maxDepth = fullChainMode ? 8 : 1;
+    const visitedDepth = new Map([[nodeId, 0]]);
+    const queue = [nodeId];
+    const chainEdgeIds = new Set();
+    const hopSteps = new Map(); // hop -> array of html strings
+    const tierZeroReached = [];
+
     while (queue.length > 0) {
       const curr = queue.shift();
+      const depth = visitedDepth.get(curr);
+      if (depth >= maxDepth) continue;
+
+      const currNode = nDS.get(curr);
       for (const edge of adj.get(curr) || []) {
-        edgeIds.push(edge.id);
-        if (!visited.has(edge.to)) {
-          visited.add(edge.to);
-          queue.push(edge.to);
+        const nextId = edge.to;
+        const nextNode = nDS.get(nextId);
+        if (!nextNode) continue;
+
+        const nextHop = depth + 1;
+        chainEdgeIds.add(edge.id);
+
+        const isAttack = String(edge.label || "").toUpperCase() !== "MEMBER_OF";
+        const relColor = isAttack ? "#f87171" : "#38bdf8";
+        const stepStr =
+          `<b>${esc(currNode ? currNode.label : curr)}</b> ` +
+          `<span style="color:${relColor};font-weight:700;">—[${esc(edge.label || "EDGE")}]→</span> ` +
+          `<b>${esc(nextNode.label || nextId)}</b>`;
+
+        if (!hopSteps.has(nextHop)) hopSteps.set(nextHop, []);
+        if (!hopSteps.get(nextHop).includes(stepStr)) {
+          hopSteps.get(nextHop).push(stepStr);
+        }
+
+        if (!visitedDepth.has(nextId)) {
+          visitedDepth.set(nextId, nextHop);
+          if (String(nextNode.title || "").includes("Tier Zero: Да")) {
+            tierZeroReached.push(nextNode.label || nextId);
+          }
+          queue.push(nextId);
         }
       }
     }
 
-    highlightSubset(
-      Array.from(visited),
-      edgeIds,
-      [startId],
-      `<b>Blast Radius для «${esc(nodeName)}»</b>: достижимо узлов — <b>${visited.size - 1}</b>, задействовано связей — <b>${edgeIds.length}</b>.`
-    );
+    // В режиме 1 хоп также подсвечиваем прямые входящие рёбра
+    if (!fullChainMode) {
+      eDS.forEach((e) => {
+        if (e.to === nodeId) {
+          chainEdgeIds.add(e.id);
+          visitedDepth.set(e.from, -1);
+        }
+      });
+    }
+
+    const focusNodeIds = Array.from(visitedDepth.keys());
+    const hopsHtml = Array.from(hopSteps.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(
+        ([hop, steps]) =>
+          `<div style="margin-top:4px;"><span style="color:#fbbf24;font-weight:700;">Хоп ${hop}:</span> ${steps.slice(0, 8).join(" &nbsp;|&nbsp; ")}${steps.length > 8 ? ` <i>(+${steps.length - 8})</i>` : ""}</div>`
+      )
+      .join("");
+
+    const reachableCount = Array.from(visitedDepth.values()).filter((d) => d > 0).length;
+    const tzBadge = tierZeroReached.length
+      ? `<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#7f1d1d;color:#fecaca;font-size:11px;font-weight:700;">Достижимо Tier Zero: ${esc(tierZeroReached.join(", "))}</span>`
+      : `<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#1e293b;color:#94a3b8;font-size:11px;">Tier Zero не достижим из этой цепочки</span>`;
+
+    const html = `
+      <div style="margin-bottom:6px;">
+        <span style="font-size:14px;font-weight:700;color:#f8fafc;">${esc(startNode.label || startNode.id)}</span>
+        <span style="margin-left:8px;font-size:11px;color:#94a3b8;font-family:monospace;">ID: ${esc(startNode.id)}</span>
+        ${tzBadge}
+      </div>
+      <div style="font-size:12px;color:#cbd5e1;margin-bottom:6px;">
+        Достижимо узлов вперёд: <b>${reachableCount}</b> · Переходов в цепочке: <b>${chainEdgeIds.size}</b>
+      </div>
+      ${hopsHtml || '<div style="font-size:12px;color:#64748b;">Исходящих переходов из этого узла нет.</div>'}
+      ${incoming.length ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid #1e293b;font-size:11px;color:#94a3b8;">Входящие связи (${incoming.length}): ${incoming.slice(0, 6).join(" &nbsp;|&nbsp; ")}</div>` : ""}
+    `;
+
+    highlightSubset(focusNodeIds, Array.from(chainEdgeIds), [nodeId], html);
+  }
+
+  function highlightBlastFromNode(nodeName) {
+    const map = getLabelToIdMap();
+    const startId = map.get(nodeName.toLowerCase());
+    if (!startId) return;
+    fullChainMode = true;
+    updateModeButton();
+    inspectNode(startId);
   }
 
   function highlightChainByLabels(labels, titlePrefix) {
@@ -292,13 +342,11 @@
       const cells = Array.from(tr.querySelectorAll("td")).map((td) => td.textContent.trim());
       if (cells.length < 2) return;
 
-      // 1. Таблица Blast Radius
       if (tbody && tbody.id === "graph-blast-body") {
         highlightBlastFromNode(cells[0]);
         return;
       }
 
-      // 2. Строка Choke Point (если есть кнопка .whatif-edge-btn)
       const edgeBtn = tr.querySelector(".whatif-edge-btn");
       if (edgeBtn) {
         highlightChainByLabels(
@@ -308,14 +356,12 @@
         return;
       }
 
-      // 3. Таблица путей атаки: ищем ячейку со стрелками -> или →
       const chainCell = cells.find((c) => c.includes("→") || c.includes("->"));
       if (chainCell) {
         const parts = chainCell
           .split(/→|->/)
           .map((s) => s.replace(/\[[^\]]+\]/g, "").trim())
           .filter(Boolean);
-        // Также проверяем источник/цель из первых колонок на случай короткого формата
         if (!highlightChainByLabels(parts, "Путь атаки")) {
           highlightChainByLabels([cells[0], cells[1]], "Путь атаки");
         }
@@ -323,7 +369,6 @@
     });
   }
 
-  // Перехватываем создание vis.Network, чтобы автоматически подключаться после каждого скана
   const OriginalNetwork = window.vis.Network;
   window.vis.Network = function (container, data, options) {
     const net = new OriginalNetwork(container, data, options);
