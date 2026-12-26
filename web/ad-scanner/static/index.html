@@ -1099,6 +1099,31 @@
     </div>
   </div>
 
+  <!-- Интерактивный граф Neo4j -->
+  <div style="margin-bottom:16px;border:1px solid #334155;border-radius:10px;background:#020617;overflow:hidden;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-bottom:1px solid #1e293b;background:#0f172a;">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;color:#cbd5e1;">
+        <b style="font-size:13px;color:#f8fafc;">Интерактивная карта атак</b>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#dc2626;border:1px solid #fbbf24;margin-right:4px;"></span>Tier Zero</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#3b82f6;margin-right:4px;"></span>User</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#a855f7;margin-right:4px;"></span>Group</span>
+        <span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#06b6d4;margin-right:4px;"></span>Computer</span>
+        <span><span style="display:inline-block;width:12px;height:2px;background:#f87171;vertical-align:middle;margin-right:4px;"></span>Риск / ACL</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <label style="font-size:12px;color:#cbd5e1;cursor:pointer;display:flex;align-items:center;gap:5px;">
+          <input id="graph-only-risk" type="checkbox" />
+          Только риски и Tier Zero
+        </label>
+        <button id="graph-fit-btn" type="button" style="padding:4px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:12px;">Подогнать масштаб</button>
+      </div>
+    </div>
+    <div id="graph-viz-canvas" style="width:100%;height:420px;background:#020617;"></div>
+    <div id="graph-viz-info" style="padding:8px 12px;border-top:1px solid #1e293b;font-size:12px;color:#94a3b8;background:#0f172a;">
+      Кликните на любой узел или связь для просмотра деталей (колесо мыши — масштаб, перетаскивание — перемещение).
+    </div>
+  </div>
+
   <!-- Таблица путей атаки -->
   <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Кратчайшие пути эскалации к Tier Zero</h3>
   <div style="overflow-x:auto;margin-bottom:16px;">
@@ -1148,6 +1173,7 @@
   </div>
 </section>
 
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
 <script>
 (function () {
   const statusEl = document.getElementById("graph-status");
@@ -1183,14 +1209,18 @@
   async function loadAllGraphData() {
     statusEl.textContent = "Загрузка данных из Neo4j...";
     try {
-      const [mRes, pRes, cRes] = await Promise.all([
+      const [mRes, pRes, cRes, tRes] = await Promise.all([
         fetch("/api/graph/metrics"),
         fetch("/api/graph/paths?max_hops=6&limit=25"),
         fetch("/api/graph/chokepoints?max_hops=6&limit=10"),
+        fetch("/api/graph/topology"),
       ]);
       const m = await mRes.json();
       const p = await pRes.json();
       const c = await cRes.json();
+      const t = await tRes.json();
+      lastTopology = t;
+      renderGraphTopology(t);
 
       const scoreEl = document.getElementById("kpi-sec-score");
       scoreEl.textContent = `${m.security_score} / 100`;
@@ -1266,6 +1296,121 @@
       ${d.remediated_paths && d.remediated_paths.length ? `<div style="margin-top:6px;color:#86efac;"><b>Закрытые пути:</b><br>${d.remediated_paths.map(p => "• " + escHtml(p.nodes.join(" -> ")) + " (" + escHtml(p.edges.join(", ")) + ")").join("<br>")}</div>` : ""}
     `;
   });
+
+  let visNetwork = null;
+  let lastTopology = null;
+  const vizCanvas = document.getElementById("graph-viz-canvas");
+  const vizInfo = document.getElementById("graph-viz-info");
+  const onlyRiskCheckbox = document.getElementById("graph-only-risk");
+
+  function renderGraphTopology(topology) {
+    if (!vizCanvas || !topology) return;
+    if (typeof vis === "undefined") {
+      vizCanvas.innerHTML = '<div style="padding:20px;color:#f59e0b;font-size:13px;">Библиотека vis-network не загрузилась (нет доступа к CDN). Граф доступен в таблицах ниже.</div>';
+      return;
+    }
+
+    const onlyRisk = onlyRiskCheckbox && onlyRiskCheckbox.checked;
+    const rawNodes = topology.nodes || [];
+    const rawEdges = topology.edges || [];
+
+    let visibleEdges = rawEdges;
+    let visibleNodeIds = new Set(rawNodes.map(n => n.id));
+
+    if (onlyRisk) {
+      visibleEdges = rawEdges.filter(e => e.relation !== "MEMBER_OF");
+      visibleNodeIds = new Set();
+      rawNodes.forEach(n => { if (n.high_value) visibleNodeIds.add(n.id); });
+      visibleEdges.forEach(e => { visibleNodeIds.add(e.from_id); visibleNodeIds.add(e.to_id); });
+    }
+
+    const visNodes = rawNodes
+      .filter(n => visibleNodeIds.has(n.id))
+      .map(n => {
+        const labels = n.labels || [];
+        let color = { background: "#3b82f6", border: "#1d4ed8" };
+        let shape = "dot";
+        let size = 16;
+
+        if (n.high_value) {
+          color = { background: "#dc2626", border: "#fbbf24" };
+          shape = "diamond";
+          size = 22;
+        } else if (String(n.id).startsWith("entrypoint:")) {
+          color = { background: "#f97316", border: "#fed7aa" };
+          shape = "triangle";
+          size = 20;
+        } else if (labels.includes("ADGroup")) {
+          color = { background: "#a855f7", border: "#7e22ce" };
+          shape = "hexagon";
+        } else if (labels.includes("ADComputer")) {
+          color = { background: "#06b6d4", border: "#0e7490" };
+          shape = "box";
+        }
+
+        return {
+          id: n.id,
+          label: n.label,
+          shape,
+          size,
+          color,
+          font: { color: "#f8fafc", size: 12 },
+          borderWidth: n.high_value ? 3 : 1.5,
+          _raw: n,
+        };
+      });
+
+    const visEdges = visibleEdges
+      .filter(e => visibleNodeIds.has(e.from_id) && visibleNodeIds.has(e.to_id))
+      .map((e, idx) => {
+        const isRisk = e.relation !== "MEMBER_OF";
+        return {
+          id: "e_" + idx,
+          from: e.from_id,
+          to: e.to_id,
+          label: e.relation,
+          arrows: "to",
+          dashes: !isRisk,
+          width: isRisk ? 2.5 : 1,
+          color: { color: isRisk ? "#f87171" : "#475569", highlight: "#fbbf24" },
+          font: { color: isRisk ? "#fca5a5" : "#94a3b8", size: 10, strokeWidth: 0, align: "top" },
+          _raw: e,
+        };
+      });
+
+    const data = {
+      nodes: new vis.DataSet(visNodes),
+      edges: new vis.DataSet(visEdges),
+    };
+    const options = {
+      physics: {
+        stabilization: { iterations: 120 },
+        barnesHut: { gravitationalConstant: -3500, springLength: 140 },
+      },
+      interaction: { hover: true, tooltipDelay: 120 },
+    };
+
+    if (visNetwork) visNetwork.destroy();
+    visNetwork = new vis.Network(vizCanvas, data, options);
+
+    visNetwork.on("click", params => {
+      if (params.nodes.length > 0) {
+        const node = data.nodes.get(params.nodes[0])._raw;
+        vizInfo.innerHTML = `<b>Узел:</b> ${escHtml(node.label)} | <b>Типы:</b> ${escHtml((node.labels || []).join(", "))} | <b>Tier Zero:</b> ${node.high_value ? '<span style="color:#f87171;">ДА</span>' : "Нет"} | <b>Enabled:</b> ${node.enabled ? "Да" : "Нет"} | <b>SPN:</b> ${node.has_spn ? "Да" : "Нет"}`;
+      } else if (params.edges.length > 0) {
+        const edge = data.edges.get(params.edges[0])._raw;
+        vizInfo.innerHTML = `<b>Связь:</b> <span style="color:#f87171;">${escHtml(edge.relation)}</span> | <b>Вес риска:</b> ${edge.weight}`;
+      }
+    });
+  }
+
+  if (onlyRiskCheckbox) {
+    onlyRiskCheckbox.addEventListener("change", () => renderGraphTopology(lastTopology));
+  }
+  const fitBtn = document.getElementById("graph-fit-btn");
+  if (fitBtn) {
+    fitBtn.addEventListener("click", () => { if (visNetwork) visNetwork.fit({ animation: true }); });
+  }
 
   loadSnapshots().then(loadAllGraphData);
 })();

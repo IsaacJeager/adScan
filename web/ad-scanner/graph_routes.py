@@ -472,3 +472,42 @@ def export_html_report(max_hops: int = 6) -> str:
   </table>
 </body>
 </html>"""
+
+
+@router.get("/topology")
+def get_graph_topology(limit_nodes: int = 300) -> dict:
+    """Возвращает узлы и рёбра из Neo4j для интерактивной визуализации графа."""
+    client = _client()
+    try:
+        with client.driver.session() as session:
+            nodes = session.run(
+                """
+                MATCH (n:ADObject)
+                RETURN n.id AS id,
+                       coalesce(n.name, n.id) AS label,
+                       coalesce(n.high_value, false) AS high_value,
+                       coalesce(n.enabled, true) AS enabled,
+                       coalesce(n.has_spn, false) AS has_spn,
+                       labels(n) AS labels
+                LIMIT $limit_nodes
+                """,
+                limit_nodes=limit_nodes,
+            ).data()
+            edges = session.run(
+                """
+                MATCH (a:ADObject)-[r:ATTACK_EDGE]->(b:ADObject)
+                RETURN a.id AS from_id,
+                       b.id AS to_id,
+                       r.type AS relation,
+                       coalesce(r.weight, 1.0) AS weight
+                """
+            ).data()
+    finally:
+        client.close()
+
+    return {
+        "nodes_count": len(nodes),
+        "edges_count": len(edges),
+        "nodes": nodes,
+        "edges": edges,
+    }
