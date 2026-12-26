@@ -1186,6 +1186,37 @@
     </table>
   </div>
 
+  <!-- Lab Proof: запуск верификации и хэши в UI -->
+  <div id="lab-proof-panel" style="margin:12px 0 14px;padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+      <strong style="font-size:13px;color:#f8fafc;">Lab Proof (верификация и хэши):</strong>
+      <input id="proof-user" type="text" value="svc_sql" placeholder="Пользователь" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:12px;width:130px;">
+      <input id="proof-pass" type="password" placeholder="Пароль (стенд)" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:12px;width:150px;">
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+        <input id="proof-secretsdump" type="checkbox" checked> secretsdump
+      </label>
+      <button type="button" id="proof-run-btn" style="padding:6px 12px;border-radius:6px;border:none;background:#dc2626;color:#fff;cursor:pointer;font-size:12px;font-weight:600;">Запустить проверку</button>
+      <button type="button" id="proof-refresh-btn" style="padding:6px 10px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:12px;">Обновить</button>
+      <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#38bdf8;cursor:pointer;margin-left:auto;">
+        <input id="proof-reveal" type="checkbox"> Показать хэши целиком
+      </label>
+    </div>
+    <div id="proof-status" style="font-size:12px;color:#94a3b8;margin-bottom:6px;">Ожидание запуска или чтения артефактов.</div>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="border-bottom:1px solid #1e293b;color:#94a3b8;text-align:left;">
+            <th style="padding:5px;">Аккаунт</th>
+            <th style="padding:5px;">Тип</th>
+            <th style="padding:5px;">Источник</th>
+            <th style="padding:5px;">Хэш / тикет</th>
+          </tr>
+        </thead>
+        <tbody id="proof-hashes-body"></tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- Evidence Card по объекту AD -->
   <div style="margin:12px 0 14px;padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -1728,6 +1759,53 @@
       }
     });
   }
+
+  const proofRunBtn = document.getElementById("proof-run-btn");
+  const proofRefreshBtn = document.getElementById("proof-refresh-btn");
+  const proofReveal = document.getElementById("proof-reveal");
+  const proofStatus = document.getElementById("proof-status");
+  const proofBody = document.getElementById("proof-hashes-body");
+
+  async function loadProofHashes() {
+    if (!proofBody) return;
+    const reveal = !!(proofReveal && proofReveal.checked);
+    const res = await fetch(`/api/proof/hashes?reveal=${reveal}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const rows = data.hashes || [];
+    if (!rows.length) {
+      proofBody.innerHTML = `<tr><td colspan="4" style="padding:6px;color:#64748b;">Хэши пока не собраны (нет файлов в artifacts/lab_proof).</td></tr>`;
+      return;
+    }
+    proofBody.innerHTML = rows.map(r => `
+      <tr style="border-bottom:1px solid #0f172a;">
+        <td style="padding:5px;font-weight:600;color:#f8fafc;">${escHtml(r.account || "")}</td>
+        <td style="padding:5px;color:#fbbf24;">${escHtml(r.hash_type || "")}</td>
+        <td style="padding:5px;color:#94a3b8;">${escHtml(r.source || "")}</td>
+        <td style="padding:5px;font-family:monospace;color:#7dd3fc;word-break:break-all;">${escHtml(r.nt_hash || "")}</td>
+      </tr>
+    `).join("");
+  }
+
+  if (proofRunBtn) {
+    proofRunBtn.addEventListener("click", async () => {
+      const user = (document.getElementById("proof-user")?.value || "svc_sql").trim();
+      const password = document.getElementById("proof-pass")?.value || "";
+      const include_secretsdump = !!document.getElementById("proof-secretsdump")?.checked;
+      proofStatus.textContent = "Запущена фоновая верификация на стенде...";
+      const res = await fetch("/api/proof/run", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({user, password, include_secretsdump}),
+      });
+      const out = await res.json();
+      proofStatus.textContent = `Задача: ${out.status} (${out.target}). Обновите через пару секунд.`;
+      setTimeout(loadProofHashes, 2500);
+    });
+  }
+  if (proofRefreshBtn) proofRefreshBtn.addEventListener("click", loadProofHashes);
+  if (proofReveal) proofReveal.addEventListener("change", loadProofHashes);
+  loadProofHashes();
 
   loadSnapshots().then(loadAllGraphData);
 })();

@@ -1,0 +1,667 @@
+{
+  "schema_version": "2.0",
+  "generated_at": "2026-12-26T11:11:43.289395+00:00",
+  "domain": "diplom.local",
+  "dc_ip": "192.168.10.10",
+  "nodes": [
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434",
+      "type": "Domain",
+      "label": "diplom.local",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-544",
+      "type": "Group",
+      "label": "Administrators",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-545",
+      "type": "Group",
+      "label": "Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-546",
+      "type": "Group",
+      "label": "Guests",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-550",
+      "type": "Group",
+      "label": "Print Operators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-551",
+      "type": "Group",
+      "label": "Backup Operators",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-552",
+      "type": "Group",
+      "label": "Replicator",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-555",
+      "type": "Group",
+      "label": "Remote Desktop Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-556",
+      "type": "Group",
+      "label": "Network Configuration Operators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-558",
+      "type": "Group",
+      "label": "Performance Monitor Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-559",
+      "type": "Group",
+      "label": "Performance Log Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-562",
+      "type": "Group",
+      "label": "Distributed COM Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-568",
+      "type": "Group",
+      "label": "IIS_IUSRS",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-569",
+      "type": "Group",
+      "label": "Cryptographic Operators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-573",
+      "type": "Group",
+      "label": "Event Log Readers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-574",
+      "type": "Group",
+      "label": "Certificate Service DCOM Access",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-575",
+      "type": "Group",
+      "label": "RDS Remote Access Servers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-576",
+      "type": "Group",
+      "label": "RDS Endpoint Servers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-577",
+      "type": "Group",
+      "label": "RDS Management Servers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-578",
+      "type": "Group",
+      "label": "Hyper-V Administrators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-579",
+      "type": "Group",
+      "label": "Access Control Assistance Operators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-580",
+      "type": "Group",
+      "label": "Remote Management Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-582",
+      "type": "Group",
+      "label": "Storage Replica Administrators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-515",
+      "type": "Group",
+      "label": "Domain Computers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-516",
+      "type": "Group",
+      "label": "Domain Controllers",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-518",
+      "type": "Group",
+      "label": "Schema Admins",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-519",
+      "type": "Group",
+      "label": "Enterprise Admins",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-517",
+      "type": "Group",
+      "label": "Cert Publishers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-512",
+      "type": "Group",
+      "label": "Domain Admins",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "type": "Group",
+      "label": "Domain Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-514",
+      "type": "Group",
+      "label": "Domain Guests",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-520",
+      "type": "Group",
+      "label": "Group Policy Creator Owners",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-553",
+      "type": "Group",
+      "label": "RAS and IAS Servers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-549",
+      "type": "Group",
+      "label": "Server Operators",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-548",
+      "type": "Group",
+      "label": "Account Operators",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-554",
+      "type": "Group",
+      "label": "Pre-Windows 2000 Compatible Access",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-557",
+      "type": "Group",
+      "label": "Incoming Forest Trust Builders",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-560",
+      "type": "Group",
+      "label": "Windows Authorization Access Group",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-32-561",
+      "type": "Group",
+      "label": "Terminal Server License Servers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-571",
+      "type": "Group",
+      "label": "Allowed RODC Password Replication Group",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "type": "Group",
+      "label": "Denied RODC Password Replication Group",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-521",
+      "type": "Group",
+      "label": "Read-only Domain Controllers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-498",
+      "type": "Group",
+      "label": "Enterprise Read-only Domain Controllers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-522",
+      "type": "Group",
+      "label": "Cloneable Domain Controllers",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-525",
+      "type": "Group",
+      "label": "Protected Users",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-526",
+      "type": "Group",
+      "label": "Key Admins",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-527",
+      "type": "Group",
+      "label": "Enterprise Key Admins",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1101",
+      "type": "Group",
+      "label": "DnsAdmins",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1102",
+      "type": "Group",
+      "label": "DnsUpdateProxy",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "type": "User",
+      "label": "Administrator",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-501",
+      "type": "User",
+      "label": "Guest",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": false,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1000",
+      "type": "Computer",
+      "label": "WIN-VG40QU2H943.diplom.local",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-502",
+      "type": "User",
+      "label": "krbtgt",
+      "domain": "diplom.local",
+      "isTierZero": true,
+      "enabled": false,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1104",
+      "type": "User",
+      "label": "test",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1105",
+      "type": "Computer",
+      "label": "test.diplom.local",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1106",
+      "type": "User",
+      "label": "svc_sql",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "S-1-5-21-3486390987-3264222068-184285434-1108",
+      "type": "User",
+      "label": "svc_tomcat",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    },
+    {
+      "id": "entrypoint:unauthenticated",
+      "type": "User",
+      "label": "[Unauthenticated Network]",
+      "domain": "diplom.local",
+      "isTierZero": false,
+      "enabled": true,
+      "has_spn": false
+    }
+  ],
+  "edges": [
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-516",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-518",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-519",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-519",
+      "to": "S-1-5-32-544",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-517",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-512",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-512",
+      "to": "S-1-5-32-544",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "to": "S-1-5-32-545",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-514",
+      "to": "S-1-5-32-546",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-520",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-521",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-520",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-512",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-519",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-518",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "to": "S-1-5-32-544",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-501",
+      "to": "S-1-5-32-546",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-502",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-572",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-500",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-501",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-514",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-1000",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-516",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-502",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-1104",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-1105",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-515",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-1106",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "S-1-5-21-3486390987-3264222068-184285434-1108",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-513",
+      "relation": "MEMBER_OF"
+    },
+    {
+      "from": "entrypoint:unauthenticated",
+      "to": "S-1-5-21-3486390987-3264222068-184285434-1106",
+      "relation": "CAN_ASREP_ROAST"
+    }
+  ]
+}

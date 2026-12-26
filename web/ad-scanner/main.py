@@ -28,6 +28,7 @@ logging.basicConfig(
 log = logging.getLogger("ad-scanner-api")
 
 from graph_routes import router as graph_router
+from proof_routes import router as proof_router
 
 
 
@@ -171,6 +172,7 @@ app = FastAPI(
     version="2.0.0",
 )
 app.include_router(graph_router)
+app.include_router(proof_router)
 
 app.add_middleware(
     CORSMiddleware,
