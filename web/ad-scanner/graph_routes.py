@@ -19,6 +19,11 @@ DATA_DIR = PROJECT_ROOT / "data"
 
 # Справочник MITRE ATT&CK и безопасных рекомендаций для администратора
 MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
+    "SHARES_PASSWORD_WITH": {
+        "mitre_id": "T1078.002",
+        "mitre_name": "Valid Accounts: Domain Accounts (Password Reuse)",
+        "remediation": "Сбросить пароли всех затронутых учёток, внедрить политику уникальных паролей и разделение Tier 0 / Tier 1 / Tier 2.",
+    },
     "CAN_ASREP_ROAST": {
         "mitre_id": "T1558.004",
         "mitre_name": "AS-REP Roasting",
@@ -877,3 +882,65 @@ def export_evidence_card(object_name: str, format: str = "json"):
             headers={"Content-Disposition": f'attachment; filename="evidence_{safe_name}.md"'},
         )
     return card
+
+
+@router.post("/sync-password-reuse")
+def sync_password_reuse_edges() -> dict:
+    """Создаёт в Neo4j рёбра SHARES_PASSWORD_WITH на основе кластеров NTLM Password Reuse из Lab Proof."""
+    import proof_routes
+
+    items = proof_routes._parse_artifacts()
+    clusters, _ = proof_routes._analyze_password_reuse(items, reveal=False)
+
+    created_edges: List[Dict[str, str]] = []
+    client = _client()
+    try:
+        with client.driver.session() as session:
+            session.run("MATCH ()-[r:ATTACK_EDGE {type: 'SHARES_PASSWORD_WITH'}]->() DELETE r")
+            for cl in clusters:
+                names = [n.lower() for n in cl.get("short_accounts", []) if n]
+                if len(names) < 2:
+                    continue
+                found = session.run(
+                    """
+                    MATCH (n:ADObject)
+                    WHERE toLower(n.name) IN $names
+                    RETURN n.name AS name, coalesce(n.high_value, false) AS high_value
+                    """,
+                    names=names,
+                ).data()
+                tz_names = [r["name"] for r in found if r["high_value"]]
+                reg_names = [r["name"] for r in found if not r["high_value"]]
+
+                pairs: List[tuple[str, str]] = []
+                if tz_names and reg_names:
+                    for src_n in reg_names:
+                        for dst_n in tz_names:
+                            pairs.append((src_n, dst_n))
+                else:
+                    all_names = [r["name"] for r in found]
+                    for i, src_n in enumerate(all_names):
+                        for dst_n in all_names[i + 1 :]:
+                            pairs.append((src_n, dst_n))
+
+                for src_n, dst_n in pairs:
+                    session.run(
+                        """
+                        MATCH (a:ADObject {name: $src}), (b:ADObject {name: $dst})
+                        WHERE a <> b
+                        MERGE (a)-[r:ATTACK_EDGE {type: 'SHARES_PASSWORD_WITH'}]->(b)
+                        SET r.weight = 2.5, r.source = 'lab_proof_ntlm_reuse'
+                        """,
+                        src=src_n,
+                        dst=dst_n,
+                    )
+                    created_edges.append({"source": src_n, "target": dst_n})
+    finally:
+        client.close()
+
+    return {
+        "status": "ok",
+        "clusters": len(clusters),
+        "edges_created": len(created_edges),
+        "edges": created_edges,
+    }

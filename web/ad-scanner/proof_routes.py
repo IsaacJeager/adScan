@@ -221,14 +221,68 @@ def get_proof_status() -> dict[str, Any]:
     }
 
 
+EMPTY_NTLM_HASH = "31d6cfe0d16ae931b73c59d7e0c089c0"
+PRIVILEGED_SHORT_NAMES = {"administrator", "krbtgt"}
+
+
+def _short_account_name(account: str) -> str:
+    return account.split("\\")[-1].strip()
+
+
+def _analyze_password_reuse(
+    items: list[dict[str, Any]], reveal: bool = False
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    by_hash: dict[str, list[str]] = {}
+    for item in items:
+        if item.get("hash_type") != "NTLM":
+            continue
+        nt = str(item.get("nt_hash") or "").strip().lower()
+        if len(nt) != 32 or nt == EMPTY_NTLM_HASH:
+            continue
+        acc = str(item.get("account") or "").strip()
+        if acc and acc not in by_hash.setdefault(nt, []):
+            by_hash[nt].append(acc)
+
+    clusters: list[dict[str, Any]] = []
+    hash_meta: dict[str, dict[str, Any]] = {}
+    for nt, accounts in by_hash.items():
+        if len(accounts) < 2:
+            continue
+        short_names = [_short_account_name(a) for a in accounts]
+        has_tz = any(s.lower() in PRIVILEGED_SHORT_NAMES for s in short_names)
+        severity = "CRITICAL" if has_tz else "HIGH"
+        clusters.append(
+            {
+                "nt_hash": nt if reveal else _mask_hash(nt),
+                "count": len(accounts),
+                "accounts": accounts,
+                "short_accounts": short_names,
+                "has_tier_zero": has_tz,
+                "severity": severity,
+            }
+        )
+        hash_meta[nt] = {
+            "reused": True,
+            "reuse_count": len(accounts),
+            "reuse_critical": has_tz,
+        }
+
+    clusters.sort(key=lambda c: (-int(c["has_tier_zero"]), -c["count"]))
+    return clusters, hash_meta
+
+
 @router.get("/hashes")
 def list_proof_hashes(
     reveal: bool = Query(default=False, description="Показывать хэш целиком в Lab Mode"),
 ) -> dict[str, Any]:
     items = _parse_artifacts()
+    reuse_clusters, hash_meta = _analyze_password_reuse(items, reveal=reveal)
     out = []
     for item in items:
         row = dict(item)
+        raw_nt = str(row.get("nt_hash") or "").strip().lower()
+        meta = hash_meta.get(raw_nt, {"reused": False, "reuse_count": 1, "reuse_critical": False})
+        row.update(meta)
         if not reveal:
             row["nt_hash"] = row.get("nt_masked") or _mask_hash(str(row.get("nt_hash", "")))
         out.append(row)
@@ -237,6 +291,7 @@ def list_proof_hashes(
         "reveal": reveal,
         "count": len(out),
         "hashes": out,
+        "reuse_clusters": reuse_clusters,
         "job": _get_job_snapshot(),
         "summary": _load_summary(),
     }

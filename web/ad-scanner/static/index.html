@@ -1203,6 +1203,7 @@
     </div>
     <div id="proof-status" style="font-size:12px;color:#94a3b8;margin-bottom:6px;">Ожидание запуска или чтения артефактов.</div>
     <div id="proof-checks-summary" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;"></div>
+    <div id="proof-reuse-banner" style="display:none;margin-bottom:8px;"></div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1818,16 +1819,61 @@
     }
     const data = await res.json();
     renderProofChecks(data.summary, data.job);
+    const reuseBanner = document.getElementById("proof-reuse-banner");
+    const clusters = data.reuse_clusters || [];
+    if (reuseBanner) {
+      if (!clusters.length) {
+        reuseBanner.style.display = "none";
+        reuseBanner.innerHTML = "";
+      } else {
+        reuseBanner.style.display = "block";
+        reuseBanner.innerHTML = clusters.map(cl => {
+          const crit = !!cl.has_tier_zero;
+          const border = crit ? "#dc2626" : "#d97706";
+          const bg = crit ? "#450a0a" : "#451a03";
+          const color = crit ? "#fecaca" : "#fde68a";
+          const tag = crit ? "CRITICAL · PASSWORD REUSE (TIER ZERO)" : "HIGH · PASSWORD REUSE";
+          return `<div style="padding:8px 10px;border-radius:6px;border:1px solid ${border};background:${bg};color:${color};font-size:12px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong>${tag}</strong> · совпадение у <b>${cl.count}</b> учёток (<span style="font-family:monospace;">${escHtml(cl.nt_hash || "")}</span>):
+              <span style="color:#f8fafc;">${escHtml((cl.accounts || []).join(", "))}</span>
+            </div>
+            <button type="button" class="sync-reuse-graph-btn" style="padding:4px 9px;border-radius:5px;border:1px solid #f87171;background:#7f1d1d;color:#fff;cursor:pointer;font-size:11px;font-weight:600;">Добавить в граф Neo4j</button>
+          </div>`;
+        }).join("");
+        reuseBanner.querySelectorAll(".sync-reuse-graph-btn").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = "Синхронизация...";
+            try {
+              const sRes = await fetch("/api/graph/sync-password-reuse", { method: "POST" });
+              const sData = await sRes.json();
+              btn.textContent = `Добавлено рёбер: ${sData.edges_created ?? 0}`;
+              if (typeof refreshGraphAnalytics === "function") await refreshGraphAnalytics();
+            } catch (_) {
+              btn.textContent = "Ошибка синхронизации";
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        });
+      }
+    }
     const rows = data.hashes || [];
     proofBody.innerHTML = rows.length
-      ? rows.map(r => `
+      ? rows.map(r => {
+          const reuseBadge = r.reused
+            ? `<span style="margin-left:6px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;border:1px solid ${r.reuse_critical ? "#dc2626" : "#d97706"};background:${r.reuse_critical ? "#450a0a" : "#451a03"};color:${r.reuse_critical ? "#fca5a5" : "#fde68a"};">REUSE ×${r.reuse_count}</span>`
+            : "";
+          return `
           <tr style="border-bottom:1px solid #0f172a;">
-            <td style="padding:5px;font-weight:600;color:#f8fafc;">${escHtml(r.account || "")}</td>
+            <td style="padding:5px;font-weight:600;color:#f8fafc;">${escHtml(r.account || "")}${reuseBadge}</td>
             <td style="padding:5px;color:#fbbf24;">${escHtml(r.hash_type || "")}</td>
             <td style="padding:5px;color:#94a3b8;">${escHtml(r.source || "")}</td>
             <td style="padding:5px;font-family:monospace;color:#7dd3fc;word-break:break-all;">${escHtml(r.nt_hash || "")}</td>
           </tr>
-        `).join("")
+        `;
+        }).join("")
       : `<tr><td colspan="4" style="padding:6px;color:#64748b;">Хэши пока не собраны (нет файлов в artifacts/lab_proof).</td></tr>`;
     return data;
   }

@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 # Коэффициенты эксплуатируемости векторов (Exploitability)
 EDGE_EXPLOITABILITY: Dict[str, float] = {
     "DCSYNC": 1.5,
+    "SHARES_PASSWORD_WITH": 1.5,
     "CAN_ENROLL_ESC1": 1.5,
     "CAN_ASREP_ROAST": 1.4,
     "UNCONSTRAINED_DELEGATION": 1.4,
@@ -26,6 +27,7 @@ EDGE_EXPLOITABILITY: Dict[str, float] = {
 
 BASE_EDGE_WEIGHT: Dict[str, float] = {
     "DCSYNC": 2.5,
+    "SHARES_PASSWORD_WITH": 2.5,
     "CAN_ENROLL_ESC1": 2.5,
     "GENERIC_ALL": 2.0,
     "WRITEDACL": 2.0,
@@ -47,22 +49,30 @@ BASE_EDGE_WEIGHT: Dict[str, float] = {
 
 def score_attack_path(edges: List[str], source_name: str = "", hops: Optional[int] = None) -> Dict[str, Any]:
     """
-    Многофакторная оценка риска пути (шкала 0..10):
-    PathRisk = min(10.0, sum(w_i * e_i) * entry_mult * (0.88 ** (hops - 1)))
+    Многофакторная оценка риска пути к Tier Zero (шкала 0..10):
+    учитывает базовый импакт цели (Tier Zero), максимальный вектор эксплуатации,
+    неавторизованный вход и строгое затухание с ростом длины цепочки.
     """
     h = hops if hops is not None else max(len(edges), 1)
-    raw_sum = 0.0
-    for rel in edges:
-        w = BASE_EDGE_WEIGHT.get(rel, 1.0)
-        e = EDGE_EXPLOITABILITY.get(rel, 1.0)
-        raw_sum += w * e
-
+    exploit_edges = [rel for rel in edges if rel != "MEMBER_OF"]
     is_unauth = source_name.startswith("[Unauthenticated") or ("CAN_ASREP_ROAST" in edges)
-    entry_mult = 1.4 if is_unauth else 1.0
-    hop_decay = 0.88 ** max(h - 1, 0)
+    hop_decay = 0.93 ** max(h - 1, 0)
 
-    weighted = round(min(10.0, raw_sum * entry_mult * hop_decay), 2)
-    if weighted >= 7.0:
+    if exploit_edges:
+        max_vec = max(
+            BASE_EDGE_WEIGHT.get(rel, 1.0) * EDGE_EXPLOITABILITY.get(rel, 1.0)
+            for rel in exploit_edges
+        )
+        extra_vec_bonus = min(1.0, 0.35 * max(len(exploit_edges) - 1, 0))
+        unauth_bonus = 1.8 if is_unauth else 0.0
+        base_score = 5.5 + max_vec + extra_vec_bonus + unauth_bonus
+        entry_mult = 1.4 if is_unauth else 1.0
+    else:
+        base_score = 4.8
+        entry_mult = 1.0
+
+    weighted = round(min(10.0, base_score * hop_decay), 2)
+    if weighted >= 7.5:
         sev = "critical"
     elif weighted >= 4.5:
         sev = "high"
@@ -121,9 +131,8 @@ def compute_paths_from_topology(
                             "severity": scored["severity"],
                         }
                     )
-                else:
-                    visited.add(nxt)
-                    queue.append((nxt, new_nodes, new_edges))
+                visited.add(nxt)
+                queue.append((nxt, new_nodes, new_edges))
 
     results.sort(key=lambda x: (-x["weighted_risk"], x["hops"], x["source"]))
     return results
