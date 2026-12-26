@@ -1078,6 +1078,7 @@
       <a href="/api/graph/report" target="_blank" style="padding:6px 12px;border-radius:6px;background:#059669;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">HTML / PDF отчёт</a>
       <a href="/api/graph/diagram.svg" target="_blank" style="padding:6px 12px;border-radius:6px;background:#0284c7;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Схема AD (SVG)</a>
       <a href="/api/graph/diagram.drawio" download="adscan_topology.drawio" style="padding:6px 12px;border-radius:6px;background:#d97706;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Скачать .drawio</a>
+      <a href="/api/graph/mitre-layer.json" download="adscan_mitre_layer.json" style="padding:6px 12px;border-radius:6px;background:#7c3aed;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">MITRE Navigator (.json)</a>
     </div>
   </div>
 
@@ -1183,6 +1184,24 @@
     </table>
   </div>
 
+  <!-- Инвентарь активов и ОС AD -->
+  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Инвентарь хостов и ОС домена (Asset Inventory)</h3>
+  <div style="overflow-x:auto;margin-bottom:16px;">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead>
+        <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+          <th style="padding:6px;">Хост (FQDN)</th>
+          <th style="padding:6px;">Роль</th>
+          <th style="padding:6px;">Операционная система</th>
+          <th style="padding:6px;">LAPS</th>
+          <th style="padding:6px;">Статус ОС</th>
+          <th style="padding:6px;">Последний вход</th>
+        </tr>
+      </thead>
+      <tbody id="graph-inventory-body"></tbody>
+    </table>
+  </div>
+
   <!-- Блок сравнения До / После -->
   <div style="border-top:1px solid #334155;padding-top:14px;">
     <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;">Сравнение снимков «До / После» (Remediation Diff)</h3>
@@ -1233,18 +1252,20 @@
   async function loadAllGraphData() {
     statusEl.textContent = "Загрузка данных из Neo4j...";
     try {
-      const [mRes, pRes, cRes, tRes, bRes] = await Promise.all([
+      const [mRes, pRes, cRes, tRes, bRes, iRes] = await Promise.all([
         fetch("/api/graph/metrics"),
         fetch("/api/graph/paths?max_hops=6&limit=25"),
         fetch("/api/graph/chokepoints?max_hops=6&limit=10"),
         fetch("/api/graph/topology"),
         fetch("/api/graph/blast-radius?max_hops=6&limit=10"),
+        fetch("/api/graph/inventory"),
       ]);
       const m = await mRes.json();
       const p = await pRes.json();
       const c = await cRes.json();
       const t = await tRes.json();
       const b = await bRes.json();
+      const inv = await iRes.json();
       lastTopology = t;
       renderGraphTopology(t);
 
@@ -1298,6 +1319,23 @@
               <td style="padding:6px;color:#38bdf8;">${escHtml((br.risk_vectors || []).join(", ") || "MEMBER_OF")}</td>
               <td style="padding:6px;font-weight:700;color:#fbbf24;">${br.impact_score} / 10</td>
               <td style="padding:6px;"><button type="button" class="whatif-node-btn" data-node="${escHtml(br.name)}" style="padding:4px 8px;border-radius:5px;border:none;background:#0f766e;color:#fff;cursor:pointer;font-size:11px;">Изолировать</button></td>
+            </tr>`).join("");
+        }
+      }
+      const invBody = document.getElementById("graph-inventory-body");
+      if (invBody) {
+        const hosts = (inv && inv.hosts) ? inv.hosts : [];
+        if (hosts.length === 0) {
+          invBody.innerHTML = `<tr><td colspan="6" style="padding:8px;color:#94a3b8;">Запустите сканирование, чтобы собрать инвентарь хостов AD.</td></tr>`;
+        } else {
+          invBody.innerHTML = hosts.map(h => `
+            <tr style="border-bottom:1px solid #1e293b;">
+              <td style="padding:6px;font-weight:600;">${escHtml(h.hostname)}</td>
+              <td style="padding:6px;color:${h.role === 'Domain Controller' ? '#f87171' : '#38bdf8'};">${escHtml(h.role)}</td>
+              <td style="padding:6px;">${escHtml(h.os)} <span style="color:#64748b;font-size:11px;">${escHtml(h.os_version)}</span></td>
+              <td style="padding:6px;">${h.role === 'Domain Controller' ? '—' : (h.laps ? '<span style="color:#4ade80;">Да</span>' : '<span style="color:#f59e0b;">Нет</span>')}</td>
+              <td style="padding:6px;">${h.is_eol ? '<span style="color:#ef4444;font-weight:700;">EOL (Устарела)</span>' : '<span style="color:#4ade80;">Поддерживается</span>'}</td>
+              <td style="padding:6px;color:#94a3b8;">${escHtml(h.last_logon)}</td>
             </tr>`).join("");
         }
       }

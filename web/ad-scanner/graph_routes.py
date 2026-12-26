@@ -611,3 +611,100 @@ def simulate_remediation(req: WhatIfRequest) -> dict:
         remove_node=req.remove_node,
         max_hops=req.max_hops,
     )
+
+
+@router.get("/inventory")
+def get_asset_inventory() -> dict:
+    """Возвращает инвентарь компьютеров и ОС AD из последнего сканирования."""
+    inv_path = DATA_DIR / "latest_inventory.json"
+    if not inv_path.exists():
+        return {"domain": "", "total_hosts": 0, "eol_count": 0, "hosts": []}
+    return json.loads(inv_path.read_text(encoding="utf-8"))
+
+
+@router.get("/mitre-layer.json")
+def export_mitre_navigator_layer():
+    """Генерирует слой MITRE ATT&CK Navigator v4.5 по найденным техникам из графа и аудита."""
+    import re
+    import database
+
+    tech_hits: dict[str, dict] = {}
+    mitre_re = re.compile(r"T\d{4}(?:\.\d{3})?")
+
+    # 1. Техники из графа Neo4j
+    topo = get_graph_topology(limit_nodes=300)
+    for e in topo.get("edges", []):
+        rel = e.get("relation", "")
+        info = MITRE_REMEDIATION.get(rel)
+        if not info or rel == "MEMBER_OF":
+            continue
+        tid = info["mitre_id"]
+        entry = tech_hits.setdefault(tid, {"score": 0, "notes": []})
+        entry["score"] += 2
+        note = f"Graph edge: {rel}"
+        if note not in entry["notes"]:
+            entry["notes"].append(note)
+
+    # 2. Техники из последнего аудита (SQLite)
+    latest = database.get_latest_scan() or {}
+    domain = str(latest.get("target_domain") or "diplom.local")
+    for f in latest.get("findings", []):
+        if f.get("status") != "vulnerable":
+            continue
+        blob = f"{f.get('vulnerability', '')} {f.get('description', '')}"
+        found_ids = set(mitre_re.findall(blob))
+        if not found_ids and "AS-REP" in blob:
+            found_ids.add("T1558.004")
+        elif not found_ids and "Kerberoast" in blob:
+            found_ids.add("T1558.003")
+        elif not found_ids and "Lockout" in blob:
+            found_ids.add("T1110.003")
+        elif not found_ids and "Password Length" in blob:
+            found_ids.add("T1110")
+        elif not found_ids and "Password Never Expires" in blob:
+            found_ids.add("T1078.002")
+
+        sev_weight = {"critical": 4, "high": 3, "medium": 2, "low": 1}.get(str(f.get("severity", "")).lower(), 1)
+        for tid in found_ids:
+            entry = tech_hits.setdefault(tid, {"score": 0, "notes": []})
+            entry["score"] += sev_weight
+            note = f"{f.get('username')}: {f.get('vulnerability')}"
+            if note not in entry["notes"]:
+                entry["notes"].append(note)
+
+    techniques = []
+    for tid, data in sorted(tech_hits.items()):
+        score = data["score"]
+        color = "#dc2626" if score >= 4 else ("#f59e0b" if score >= 2 else "#3b82f6")
+        techniques.append(
+            {
+                "techniqueID": tid,
+                "score": score,
+                "color": color,
+                "comment": " | ".join(data["notes"][:5]),
+                "enabled": True,
+            }
+        )
+
+    layer = {
+        "name": f"adScan Exposure Layer — {domain}",
+        "versions": {"attack": "15", "navigator": "4.9.1", "layer": "4.5"},
+        "domain": "enterprise-attack",
+        "description": f"Автоматически сформированный слой обнаруженных техник AD для домена {domain}",
+        "sorting": 3,
+        "layout": {"layout": "side", "showID": True, "showName": True},
+        "hideDisabled": False,
+        "techniques": techniques,
+        "gradient": {"colors": ["#3b82f6", "#f59e0b", "#dc2626"], "minValue": 1, "maxValue": 6},
+        "legendItems": [
+            {"label": "Critical Exposure", "color": "#dc2626"},
+            {"label": "High / Medium Exposure", "color": "#f59e0b"},
+            {"label": "Low / Informational", "color": "#3b82f6"},
+        ],
+    }
+
+    return Response(
+        content=json.dumps(layer, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="adscan_mitre_layer.json"'},
+    )
