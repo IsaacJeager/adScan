@@ -3,6 +3,78 @@ from pathlib import Path
 from typing import Any
 
 
+
+def _normalize_adscan_payload(data: dict[str, Any]) -> dict[str, list[dict[str, Any]]] | None:
+    if isinstance(data.get("nodes"), list) and isinstance(data.get("edges"), list):
+        domain = data.get("domain") or ""
+        nodes: list[dict[str, Any]] = []
+        for n in data["nodes"]:
+            if not isinstance(n, dict):
+                continue
+            node_id = str(n.get("id") or n.get("name") or n.get("label") or n.get("objectId") or "").strip()
+            if not node_id:
+                continue
+            high_val = bool(
+                n.get("highvalue")
+                or n.get("is_high_value")
+                or n.get("isTierZero")
+                or n.get("tier0_inherited")
+                or n.get("privilege_tier") == 0
+            )
+            nodes.append({
+                "id": node_id,
+                "name": str(n.get("name") or n.get("label") or node_id),
+                "kind": str(n.get("kind") or "Node"),
+                "domain": domain,
+                "high_value": high_val,
+            })
+        edges: list[dict[str, Any]] = []
+        for e in data["edges"]:
+            if not isinstance(e, dict):
+                continue
+            src_id = str(e.get("source") or e.get("from") or "").strip()
+            dst_id = str(e.get("target") or e.get("to") or "").strip()
+            rel = str(e.get("relation") or e.get("edge_type") or e.get("kind") or "RELATED_TO").strip()
+            if src_id and dst_id:
+                edges.append({
+                    "source": src_id,
+                    "target": dst_id,
+                    "type": rel,
+                    "status": e.get("status"),
+                })
+        return {"nodes": nodes, "edges": edges}
+
+    if isinstance(data.get("paths"), list):
+        domain = data.get("domain") or ""
+        seen_nodes: dict[str, dict[str, Any]] = {}
+        edges = []
+        for item in data["paths"]:
+            if not isinstance(item, dict):
+                continue
+            p_nodes = item.get("nodes") or []
+            p_kinds = item.get("node_kinds") or []
+            p_rels = item.get("relations") or []
+            is_hv = bool(item.get("is_high_value") or item.get("is_tier_zero"))
+            for idx, raw_n in enumerate(p_nodes):
+                nid = str(raw_n).strip()
+                if not nid:
+                    continue
+                kind = str(p_kinds[idx]) if idx < len(p_kinds) else "Node"
+                hv = is_hv and idx == len(p_nodes) - 1
+                if nid not in seen_nodes:
+                    seen_nodes[nid] = {"id": nid, "name": nid, "kind": kind, "domain": domain, "high_value": hv}
+                elif hv:
+                    seen_nodes[nid]["high_value"] = True
+            for idx in range(len(p_nodes) - 1):
+                s = str(p_nodes[idx]).strip()
+                t = str(p_nodes[idx + 1]).strip()
+                rel = str(p_rels[idx]) if idx < len(p_rels) else "ATTACK_STEP"
+                if s and t:
+                    edges.append({"source": s, "target": t, "type": rel})
+        return {"nodes": list(seen_nodes.values()), "edges": edges}
+
+    return None
+
 def load_graph_export(path: str | Path) -> dict[str, list[dict[str, Any]]]:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     nodes: list[dict[str, Any]] = []
