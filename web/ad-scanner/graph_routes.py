@@ -189,7 +189,7 @@ def _security_score(paths: List[Dict[str, Any]], total_risk_edges: int) -> int:
 def list_snapshots() -> dict:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     files = sorted(
-        [p.name for p in DATA_DIR.glob("*.json") if p.is_file()],
+        [p.name for p in [f for f in DATA_DIR.glob("*.json") if f.name != "latest_inventory.json"] if p.is_file()],
         key=lambda name: (DATA_DIR / name).stat().st_mtime,
         reverse=True,
     )
