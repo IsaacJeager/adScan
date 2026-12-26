@@ -511,3 +511,27 @@ def get_graph_topology(limit_nodes: int = 300) -> dict:
         "nodes": nodes,
         "edges": edges,
     }
+
+
+@router.get("/diagram.svg")
+def export_goad_svg(include_all: bool = False):
+    """Генерирует архитектурную схему AD в стиле GOAD (векторный SVG)."""
+    from graph.diagram_generator import generate_goad_svg
+
+    topo = get_graph_topology(limit_nodes=300)
+    svg = generate_goad_svg(topo["nodes"], topo["edges"], include_all=include_all)
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@router.get("/diagram.drawio")
+def export_drawio_diagram(include_all: bool = False):
+    """Генерирует редактируемую схему AD в формате draw.io (.drawio XML)."""
+    from graph.diagram_generator import generate_drawio_xml
+
+    topo = get_graph_topology(limit_nodes=300)
+    xml = generate_drawio_xml(topo["nodes"], topo["edges"], include_all=include_all)
+    return Response(
+        content=xml,
+        media_type="application/xml",
+        headers={"Content-Disposition": 'attachment; filename="adscan_topology.drawio"'},
+    )
