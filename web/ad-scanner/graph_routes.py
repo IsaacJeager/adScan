@@ -1,3 +1,4 @@
+import math
 import json
 import os
 from collections import Counter, deque
@@ -185,9 +186,11 @@ def _compute_snapshot_paths(payload: Dict[str, Any], max_hops: int = 6) -> List[
 
 
 def _security_score(paths: List[Dict[str, Any]], total_risk_edges: int) -> int:
-    """Индекс защищённости домена (0..100): 100 — нет путей к Tier Zero и рисковых рёбер."""
+    """Индекс защищённости домена (0..100): экспоненциальное затухание без залипания в 0."""
     penalty = len(paths) * 8 + sum(p["risk_score"] for p in paths) * 2 + total_risk_edges * 3
-    return max(0, min(100, int(round(100 - penalty))))
+    if penalty <= 0:
+        return 100
+    return max(1, min(100, int(round(100.0 * math.exp(-penalty / 150.0)))))
 
 
 @router.get("/snapshots")
@@ -260,6 +263,10 @@ def get_attack_paths(max_hops: int = 6, limit: int = 25, include_tier_zero_sourc
         scored = score_attack_path(p.get("edges", []), source_name=p.get("source", ""), hops=p.get("hops"))
         p["weighted_risk"] = scored["weighted_risk"]
         p["severity"] = scored["severity"]
+        p["risk_formula"] = scored.get("risk_formula", "")
+        p["cvss_score"] = scored.get("cvss_score")
+        p["cvss_vector"] = scored.get("cvss_vector", "")
+        p["cvss_severity"] = scored.get("cvss_severity", "")
 
     paths.sort(key=lambda x: (-x.get("weighted_risk", 0), x.get("hops", 99)))
     return {"count": len(paths), "paths": paths}

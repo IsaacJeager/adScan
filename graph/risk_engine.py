@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections import deque
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -47,6 +48,60 @@ BASE_EDGE_WEIGHT: Dict[str, float] = {
 }
 
 
+def _cvss_roundup(val: float) -> float:
+    int_input = round(val * 100000)
+    if int_input % 10000 == 0:
+        return int_input / 100000.0
+    return (math.floor(int_input / 10000) + 1) / 10.0
+
+
+def compute_cvss_v31(edges: List[str], source_name: str = "", hops: int = 1) -> Dict[str, Any]:
+    """Точный расчёт CVSS v3.1 Base Score (FIRST.org) для пути эскалации к Tier Zero."""
+    exploit_edges = [rel for rel in edges if rel != "MEMBER_OF"]
+    is_unauth = source_name.startswith("[Unauthenticated") or ("CAN_ASREP_ROAST" in edges)
+
+    av = "N"
+    ac = "H" if hops >= 3 else "L"
+    pr = "N" if is_unauth else ("L" if exploit_edges else "H")
+    ui = "N"
+    scope = "C" if exploit_edges else "U"
+    c_m, i_m, a_m = "H", "H", "H"
+
+    av_w = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}[av]
+    ac_w = {"L": 0.77, "H": 0.44}[ac]
+    pr_w = ({"N": 0.85, "L": 0.68, "H": 0.50} if scope == "C" else {"N": 0.85, "L": 0.62, "H": 0.27})[pr]
+    ui_w = {"N": 0.85, "R": 0.62}[ui]
+    cia_w = {"H": 0.56, "L": 0.22, "N": 0.0}
+
+    iss = 1.0 - ((1.0 - cia_w[c_m]) * (1.0 - cia_w[i_m]) * (1.0 - cia_w[a_m]))
+    if scope == "U":
+        impact = 6.42 * iss
+    else:
+        impact = 7.52 * (iss - 0.029) - 3.25 * ((iss - 0.02) ** 15)
+
+    exploitability = 8.22 * av_w * ac_w * pr_w * ui_w
+    if impact <= 0:
+        base = 0.0
+    elif scope == "U":
+        base = _cvss_roundup(min(impact + exploitability, 10.0))
+    else:
+        base = _cvss_roundup(min(1.08 * (impact + exploitability), 10.0))
+
+    if base >= 9.0:
+        sev = "critical"
+    elif base >= 7.0:
+        sev = "high"
+    elif base >= 4.0:
+        sev = "medium"
+    elif base > 0.0:
+        sev = "low"
+    else:
+        sev = "none"
+
+    vector = f"CVSS:3.1/AV:{av}/AC:{ac}/PR:{pr}/UI:{ui}/S:{scope}/C:{c_m}/I:{i_m}/A:{a_m}"
+    return {"cvss_score": base, "cvss_vector": vector, "cvss_severity": sev}
+
+
 def score_attack_path(edges: List[str], source_name: str = "", hops: Optional[int] = None) -> Dict[str, Any]:
     """
     Многофакторная оценка риска пути к Tier Zero (шкала 0..10):
@@ -81,11 +136,26 @@ def score_attack_path(edges: List[str], source_name: str = "", hops: Optional[in
     else:
         sev = "low"
 
+    cvss = compute_cvss_v31(edges, source_name=source_name, hops=h)
+    if exploit_edges:
+        parts = [f"5.5(T0)", f"{round(max_vec, 2)}(vec)"]
+        if extra_vec_bonus > 0:
+            parts.append(f"{round(extra_vec_bonus, 2)}(multi)")
+        if unauth_bonus > 0:
+            parts.append(f"{unauth_bonus}(unauth)")
+        formula = f"min(10, ({' + '.join(parts)}) × 0.93^{max(h - 1, 0)}) = {weighted}"
+    else:
+        formula = f"4.8(member) × 0.93^{max(h - 1, 0)} = {weighted}"
+
     return {
         "weighted_risk": weighted,
         "severity": sev,
         "entry_multiplier": entry_mult,
         "hop_decay": round(hop_decay, 3),
+        "risk_formula": formula,
+        "cvss_score": cvss["cvss_score"],
+        "cvss_vector": cvss["cvss_vector"],
+        "cvss_severity": cvss["cvss_severity"],
     }
 
 
@@ -140,7 +210,9 @@ def compute_paths_from_topology(
 
 def compute_security_score(paths: List[Dict[str, Any]], risk_edges_count: int) -> int:
     penalty = len(paths) * 8 + sum(p.get("weighted_risk", 1.0) for p in paths) * 1.5 + risk_edges_count * 3
-    return max(0, min(100, int(round(100 - penalty))))
+    if penalty <= 0:
+        return 100
+    return max(1, min(100, int(round(100.0 * math.exp(-penalty / 150.0)))))
 
 
 def compute_blast_radius(
