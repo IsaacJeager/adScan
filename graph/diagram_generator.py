@@ -127,13 +127,14 @@ def _edge_style(rel: str) -> Tuple[str, str, str]:
 
 
 def _svg_icon(kind: str, x: int, y: int, high_value: bool) -> str:
-    ring = ' stroke="#f59e0b" stroke-width="3"' if high_value else ""
+    sw = "3" if high_value else "2"
     if kind == "Computer":
         fill = "#dbeafe" if not high_value else "#fee2e2"
         stroke = "#1d4ed8" if not high_value else "#b91c1c"
+        border_stroke = "#f59e0b" if high_value else stroke
         return (
             f'<g transform="translate({x - 24},{y - 26})">'
-            f'<rect x="4" y="2" width="40" height="48" rx="4" fill="{fill}" stroke="{stroke}" stroke-width="2"{ring}/>'
+            f'<rect x="4" y="2" width="40" height="48" rx="4" fill="{fill}" stroke="{border_stroke}" stroke-width="{sw}"/>'
             f'<line x1="12" y1="14" x2="36" y2="14" stroke="{stroke}" stroke-width="2"/>'
             f'<line x1="12" y1="22" x2="36" y2="22" stroke="{stroke}" stroke-width="2"/>'
             f'<circle cx="33" cy="39" r="4" fill="{stroke}"/>'
@@ -159,10 +160,11 @@ def _svg_icon(kind: str, x: int, y: int, high_value: bool) -> str:
         )
     # User
     stroke = "#b91c1c" if high_value else "#1e293b"
+    border_stroke = "#f59e0b" if high_value else stroke
     fill = "#fee2e2" if high_value else "#ffffff"
     return (
         f'<g transform="translate({x - 20},{y - 22})">'
-        f'<circle cx="20" cy="12" r="8" fill="{fill}" stroke="{stroke}" stroke-width="2"{ring}/>'
+        f'<circle cx="20" cy="12" r="8" fill="{fill}" stroke="{border_stroke}" stroke-width="{sw}"/>'
         f'<path d="M6,36 C6,24 34,24 34,36 Z" fill="{fill}" stroke="{stroke}" stroke-width="2"/>'
         f'</g>'
     )

@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 import html
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from graph.ingest import load_graph_export
