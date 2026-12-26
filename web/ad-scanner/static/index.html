@@ -1080,6 +1080,7 @@
       <a href="/api/graph/diagram.drawio" download="adscan_topology.drawio" style="padding:6px 12px;border-radius:6px;background:#d97706;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Скачать .drawio</a>
       <a href="/api/graph/mitre-layer.json" download="adscan_mitre_layer.json" style="padding:6px 12px;border-radius:6px;background:#7c3aed;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">MITRE Navigator (.json)</a>
       <a href="/api/graph/remediation-playbook.ps1" download="adscan_remediation_playbook.ps1" style="padding:6px 12px;border-radius:6px;background:#0f766e;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Playbook (.ps1)</a>
+      <label style="padding:6px 12px;border-radius:6px;background:#b45309;color:#fff;cursor:pointer;font-size:13px;font-weight:600;display:inline-flex;align-items:center;">Импорт BloodHound<input type="file" id="bh-import-input" accept=".json,.zip" style="display:none;"></label>
     </div>
   </div>
 
@@ -1531,6 +1532,33 @@
       runWhatIf({ remove_node: nodeBtn.dataset.node });
     }
   });
+
+  const bhInput = document.getElementById("bh-import-input");
+  if (bhInput) {
+    bhInput.addEventListener("change", async () => {
+      const file = bhInput.files && bhInput.files[0];
+      if (!file) return;
+      const statusEl = document.getElementById("graph-status-text");
+      if (statusEl) statusEl.textContent = `Импорт BloodHound (${file.name})...`;
+      try {
+        const res = await fetch(`/api/graph/import-bloodhound?filename=${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          body: file,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Ошибка импорта");
+        if (statusEl) statusEl.textContent = `Импортировано: ${data.nodes_imported} узлов, ${data.edges_imported} связей (${data.snapshot})`;
+        await loadSnapshots();
+        const sel = document.getElementById("graph-snapshot-select");
+        if (sel) sel.value = data.snapshot;
+        await loadAllGraphData();
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `Ошибка импорта BloodHound: ${err.message}`;
+      } finally {
+        bhInput.value = "";
+      }
+    });
+  }
 
   loadSnapshots().then(loadAllGraphData);
 })();

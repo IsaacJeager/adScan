@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 
 import html
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
@@ -733,3 +733,34 @@ def export_remediation_playbook():
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="adscan_remediation_playbook.ps1"'},
     )
+
+
+@router.post("/import-bloodhound")
+async def import_bloodhound(request: Request, filename: str = "bloodhound.json", clear_existing: bool = True) -> dict:
+    """Импортирует BloodHound / SharpHound JSON или ZIP, сохраняет снимок в data/ и загружает в Neo4j."""
+    from datetime import datetime, timezone
+    from graph.bloodhound_importer import parse_bloodhound_to_graph
+
+    raw = await request.body()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Пустой файл")
+    try:
+        payload = parse_bloodhound_to_graph(raw, filename=filename)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Ошибка разбора BloodHound: {exc}")
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    snap_name = f"bh_import_{ts}.json"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    snap_path = DATA_DIR / snap_name
+    snap_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    ingest_res = ingest_graph_snapshot(IngestRequest(filename=snap_name, clear_existing=clear_existing))
+    return {
+        "status": "ok",
+        "snapshot": snap_name,
+        "domain": payload["domain"],
+        "nodes_imported": len(payload["nodes"]),
+        "edges_imported": len(payload["edges"]),
+        "ingest": ingest_res,
+    }
