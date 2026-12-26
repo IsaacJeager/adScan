@@ -63,6 +63,41 @@ MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "mitre_name": "DCSync Replication Rights",
         "remediation": "Удалить права DS-Replication-Get-Changes(-All) на корневом объекте домена.",
     },
+    "FORCE_CHANGE_PASSWORD": {
+        "mitre_id": "T1098",
+        "mitre_name": "AD ACL Abuse (ForceChangePassword)",
+        "remediation": "Отозвать расширенное право User-Force-Change-Password на целевом пользователе в ADUC.",
+    },
+    "ADD_MEMBER": {
+        "mitre_id": "T1098",
+        "mitre_name": "AD ACL Abuse (AddMember)",
+        "remediation": "Отозвать право WriteProperty на атрибут member целевой группы в ACL.",
+    },
+    "ADD_KEY_CREDENTIAL_LINK": {
+        "mitre_id": "T1098",
+        "mitre_name": "Shadow Credentials (msDS-KeyCredentialLink)",
+        "remediation": "Отозвать право записи на атрибут msDS-KeyCredentialLink у непривилегированного субъекта.",
+    },
+    "ALLOWED_TO_ACT": {
+        "mitre_id": "T1558",
+        "mitre_name": "Resource-Based Constrained Delegation (RBCD)",
+        "remediation": "Очистить атрибут: Set-ADComputer -Identity '<computer>' -PrincipalsAllowedToDelegateToAccount $null",
+    },
+    "GPO_ABUSE": {
+        "mitre_id": "T1484.001",
+        "mitre_name": "Group Policy Modification",
+        "remediation": "Ограничить права редактирования GPO только группой Domain Admins / Enterprise Admins.",
+    },
+    "CAN_ENROLL_ESC1": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS ESC1 Certificate Abuse",
+        "remediation": "Отключить 'Supply in the request' в шаблоне сертификата или включить одобрение менеджера CA.",
+    },
+    "TRUSTS": {
+        "mitre_id": "T1482",
+        "mitre_name": "Domain Trust Relationship",
+        "remediation": "Проверить направление доверия и убедиться, что SID Filtering (Quarantine) включён.",
+    },
     "MEMBER_OF": {
         "mitre_id": "T1078.002",
         "mitre_name": "Domain Group Membership",

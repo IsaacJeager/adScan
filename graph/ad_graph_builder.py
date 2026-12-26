@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
 import uuid
 from datetime import datetime, timezone
@@ -19,15 +20,30 @@ UAC_DONT_REQ_PREAUTH = 0x400000        # AS-REP Roasting risk
 ADS_RIGHT_GENERIC_ALL = 0x10000000
 ADS_RIGHT_WRITE_DAC = 0x00040000
 ADS_RIGHT_WRITE_OWNER = 0x00080000
+ADS_RIGHT_DS_WRITE_PROP = 0x00000020
 ADS_RIGHT_DS_CONTROL_ACCESS = 0x00000100
 
-# GUID прав репликации (DCSync)
+# GUID прав в Active Directory
 DCSYNC_GUIDS = {
     "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2",  # DS-Replication-Get-Changes
     "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2",  # DS-Replication-Get-Changes-All
 }
+GUID_FORCE_CHANGE_PWD = "00299570-246d-11d0-a768-00aa006e0529"
+GUID_MEMBER_ATTR = "bf9679c0-0de6-11d0-a285-00aa003049e2"
+GUID_KEY_CREDENTIAL_LINK = "5b47d60f-48d5-4a2a-922c-647032350222"
+GUID_CERT_ENROLL = "0e10c968-78fb-11d2-90d4-00c04f79dc55"
 
-# LDAP control: запрашиваем только OWNER (1) + DACL (4) = 5, работает под обычным пользователем
+# Флаги шаблонов ADCS
+CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT = 0x00000001
+CT_FLAG_PEND_ALL_REQUESTS = 0x00000002
+AUTH_EKUS = {
+    "1.3.6.1.5.5.7.3.2",
+    "1.3.6.1.5.2.3.4",
+    "1.3.6.1.4.1.311.20.2.2",
+    "2.5.29.37.0",
+}
+
+# LDAP control: запрашиваем OWNER (1) + DACL (4) = 5
 SD_FLAGS_CONTROL = [("1.2.840.113556.1.4.801", True, b"\x30\x03\x02\x01\x05")]
 
 # Системные и уже-привилегированные SID, права которых в ACL не считаются эскалацией
@@ -47,6 +63,8 @@ TIER_ZERO_SIDS = {
     "S-1-5-32-551",  # Backup Operators
 }
 TIER_ZERO_RIDS = {"-500", "-502", "-512", "-516", "-518", "-519"}  # Admin, krbtgt, DA, DC, SA, EA
+
+GPLINK_GUID_RE = re.compile(r"cn=(\{[0-9a-fA-F-]+\})", re.IGNORECASE)
 
 
 def _parse_sid_bytes(raw: bytes, offset: int = 0) -> Tuple[Optional[str], int]:
@@ -80,39 +98,22 @@ def _is_tier_zero(sid: str, obj_type: str, uac: int, name: str) -> bool:
     return False
 
 
-def _parse_security_descriptor(sd: bytes, target_is_domain: bool) -> List[Tuple[str, str]]:
-    """
-    Пассивный разбор бинарного nTSecurityDescriptor (Owner + DACL).
-    Возвращает список пар (principal_sid, relation_type).
-    """
-    relations: List[Tuple[str, str]] = []
+def _iter_dacl_aces(sd: bytes):
+    """Итератор по ACCESS_ALLOWED / ACCESS_ALLOWED_OBJECT записям в DACL."""
     if not sd or len(sd) < 20:
-        return relations
-
+        return
     try:
-        offset_owner = struct.unpack_from("<I", sd, 4)[0]
         offset_dacl = struct.unpack_from("<I", sd, 16)[0]
     except struct.error:
-        return relations
-
-    # 1. Владелец объекта (OWNS)
-    if offset_owner and offset_owner < len(sd):
-        owner_sid, _ = _parse_sid_bytes(sd, offset_owner)
-        if owner_sid and not _is_ignored_principal(owner_sid):
-            relations.append((owner_sid, "OWNS"))
-
-    # 2. Записи DACL
+        return
     if not offset_dacl or offset_dacl + 8 > len(sd):
-        return relations
-
+        return
     try:
         ace_count = struct.unpack_from("<H", sd, offset_dacl + 4)[0]
     except struct.error:
-        return relations
+        return
 
     pos = offset_dacl + 8
-    dcsync_tracker: Dict[str, Set[str]] = {}
-
     for _ in range(ace_count):
         if pos + 4 > len(sd):
             break
@@ -120,10 +121,9 @@ def _parse_security_descriptor(sd: bytes, target_is_domain: bool) -> List[Tuple[
         if ace_size < 8 or pos + ace_size > len(sd):
             break
 
-        if ace_type in (0x00, 0x05):  # ACCESS_ALLOWED / ACCESS_ALLOWED_OBJECT
+        if ace_type in (0x00, 0x05):
             mask = struct.unpack_from("<I", sd, pos + 4)[0]
             obj_guid: Optional[str] = None
-
             if ace_type == 0x00:
                 sid_pos = pos + 8
             else:
@@ -140,29 +140,91 @@ def _parse_security_descriptor(sd: bytes, target_is_domain: bool) -> List[Tuple[
                     sid_pos += 16
 
             principal_sid, _ = _parse_sid_bytes(sd, sid_pos)
-            if principal_sid and not _is_ignored_principal(principal_sid):
-                if mask & ADS_RIGHT_GENERIC_ALL:
-                    relations.append((principal_sid, "GENERIC_ALL"))
-                else:
-                    if mask & ADS_RIGHT_WRITE_DAC:
-                        relations.append((principal_sid, "WRITEDACL"))
-                    if mask & ADS_RIGHT_WRITE_OWNER:
-                        relations.append((principal_sid, "WRITE_OWNER"))
-
-                # Проверка прав DCSync на корневом объекте домена
-                if target_is_domain and (mask & ADS_RIGHT_DS_CONTROL_ACCESS):
-                    if obj_guid in DCSYNC_GUIDS:
-                        dcsync_tracker.setdefault(principal_sid, set()).add(obj_guid)
-                    elif obj_guid is None:
-                        relations.append((principal_sid, "DCSYNC"))
+            if principal_sid:
+                yield principal_sid, mask, obj_guid
 
         pos += ace_size
+
+
+def _parse_security_descriptor(sd: bytes, target_type: str) -> List[Tuple[str, str]]:
+    """
+    Пассивный разбор бинарного nTSecurityDescriptor (Owner + DACL).
+    Поддерживает: OWNS, GENERIC_ALL, WRITEDACL, WRITE_OWNER, DCSYNC,
+    FORCE_CHANGE_PASSWORD, ADD_MEMBER, ADD_KEY_CREDENTIAL_LINK.
+    """
+    relations: List[Tuple[str, str]] = []
+    if not sd or len(sd) < 20:
+        return relations
+
+    try:
+        offset_owner = struct.unpack_from("<I", sd, 4)[0]
+    except struct.error:
+        return relations
+
+    if offset_owner and offset_owner < len(sd):
+        owner_sid, _ = _parse_sid_bytes(sd, offset_owner)
+        if owner_sid and not _is_ignored_principal(owner_sid):
+            relations.append((owner_sid, "OWNS"))
+
+    dcsync_tracker: Dict[str, Set[str]] = {}
+    for principal_sid, mask, obj_guid in _iter_dacl_aces(sd):
+        if _is_ignored_principal(principal_sid):
+            continue
+
+        if mask & ADS_RIGHT_GENERIC_ALL:
+            relations.append((principal_sid, "GENERIC_ALL"))
+        else:
+            if mask & ADS_RIGHT_WRITE_DAC:
+                relations.append((principal_sid, "WRITEDACL"))
+            if mask & ADS_RIGHT_WRITE_OWNER:
+                relations.append((principal_sid, "WRITE_OWNER"))
+
+            # Точечные права по GUID
+            if target_type == "User" and (mask & ADS_RIGHT_DS_CONTROL_ACCESS):
+                if obj_guid == GUID_FORCE_CHANGE_PWD:
+                    relations.append((principal_sid, "FORCE_CHANGE_PASSWORD"))
+
+            if target_type == "Group" and (mask & ADS_RIGHT_DS_WRITE_PROP):
+                if obj_guid == GUID_MEMBER_ATTR:
+                    relations.append((principal_sid, "ADD_MEMBER"))
+
+            if target_type in ("User", "Computer") and (mask & ADS_RIGHT_DS_WRITE_PROP):
+                if obj_guid == GUID_KEY_CREDENTIAL_LINK:
+                    relations.append((principal_sid, "ADD_KEY_CREDENTIAL_LINK"))
+
+        if target_type == "Domain" and (mask & ADS_RIGHT_DS_CONTROL_ACCESS):
+            if obj_guid in DCSYNC_GUIDS:
+                dcsync_tracker.setdefault(principal_sid, set()).add(obj_guid)
+            elif obj_guid is None:
+                relations.append((principal_sid, "DCSYNC"))
 
     for principal_sid, guids in dcsync_tracker.items():
         if len(guids) >= 2:
             relations.append((principal_sid, "DCSYNC"))
 
     return relations
+
+
+def _parse_rbcd_principals(sd: bytes) -> List[str]:
+    """Извлекает SID субъектов из msDS-AllowedToActOnBehalfOfOtherIdentity (RBCD)."""
+    sids: List[str] = []
+    for principal_sid, _mask, _guid in _iter_dacl_aces(sd):
+        if not _is_ignored_principal(principal_sid):
+            sids.append(principal_sid)
+    return sids
+
+
+def _parse_adcs_enrollees(sd: bytes) -> List[str]:
+    """Извлекает SID субъектов, имеющих право Enroll или GenericAll на шаблон ADCS."""
+    sids: List[str] = []
+    for principal_sid, mask, obj_guid in _iter_dacl_aces(sd):
+        if _is_ignored_principal(principal_sid):
+            continue
+        if (mask & ADS_RIGHT_GENERIC_ALL) or (
+            (mask & ADS_RIGHT_DS_CONTROL_ACCESS) and (obj_guid in (None, GUID_CERT_ENROLL))
+        ):
+            sids.append(principal_sid)
+    return sids
 
 
 def _first_str(attrs: Dict[str, Any], key: str, default: str = "") -> str:
@@ -198,27 +260,30 @@ def build_ad_graph_from_ldap(
     dc_ip: str = "",
 ) -> Dict[str, Any]:
     """
-    Выполняет безопасный read-only сбор объектов Active Directory и их ACL,
-    возвращая граф в формате attack_graph.v2.
+    Безопасный read-only сбор объектов Active Directory, ACL, RBCD, GPO, ADCS и доверий.
+    Возвращает граф в формате attack_graph.v2.
     """
     nodes_by_id: Dict[str, Dict[str, Any]] = {}
     dn_to_id: Dict[str, str] = {}
+    id_to_dn: Dict[str, str] = {}
     host_to_id: Dict[str, str] = {}
     pending_member_of: List[Tuple[str, str]] = []
     pending_primary_group: List[Tuple[str, int]] = []
     pending_delegation: List[Tuple[str, str]] = []
-    pending_acl: List[Tuple[str, bool, bytes]] = []
+    pending_rbcd: List[Tuple[str, bytes]] = []
+    pending_acl: List[Tuple[str, str, bytes]] = []
 
     domain_sid: Optional[str] = None
     domain_node_id: Optional[str] = None
     domain_users_id: Optional[str] = None
+    gpo_links_by_guid: Dict[str, Set[str]] = {}  # gpo_guid_lower -> set of container DNs
 
     # 1. Корневой объект домена
     conn.search(
         search_base=search_base,
         search_filter="(objectClass=domain)",
         search_scope=SUBTREE,
-        attributes=["distinguishedName", "objectSid", "nTSecurityDescriptor"],
+        attributes=["distinguishedName", "objectSid", "gPLink", "nTSecurityDescriptor"],
         controls=SD_FLAGS_CONTROL,
     )
     for entry in conn.entries:
@@ -239,9 +304,13 @@ def build_ad_graph_from_ldap(
             "has_spn": False,
         }
         dn_to_id[dn.lower()] = sid
+        id_to_dn[sid] = dn.lower()
+        gplink = _first_str(attrs, "gPLink")
+        for m in GPLINK_GUID_RE.findall(gplink):
+            gpo_links_by_guid.setdefault(m.lower(), set()).add(dn.lower())
         sd_list = raw.get("nTSecurityDescriptor") or []
         if sd_list:
-            pending_acl.append((sid, True, sd_list[0]))
+            pending_acl.append((sid, "Domain", sd_list[0]))
         break
 
     # 2. Пользователи, группы и компьютеры
@@ -257,6 +326,7 @@ def build_ad_graph_from_ldap(
         "userAccountControl",
         "servicePrincipalName",
         "msDS-AllowedToDelegateTo",
+        "msDS-AllowedToActOnBehalfOfOtherIdentity",
         "nTSecurityDescriptor",
     ]
     conn.search(
@@ -315,6 +385,7 @@ def build_ad_graph_from_ldap(
         }
         if dn:
             dn_to_id[dn.lower()] = obj_id
+            id_to_dn[obj_id] = dn.lower()
 
         if obj_type == "Computer":
             if dns_host:
@@ -326,14 +397,12 @@ def build_ad_graph_from_ldap(
         if obj_type == "Group" and obj_id.endswith("-513"):
             domain_users_id = obj_id
 
-        # Членство в группах
         for grp_dn in _as_list(attrs, "memberOf"):
             pending_member_of.append((obj_id, grp_dn.lower()))
         pgid = _first_int(attrs, "primaryGroupID", 0)
         if pgid:
             pending_primary_group.append((obj_id, pgid))
 
-        # Флаги рисков (только активные учётки)
         if obj_type == "User" and enabled:
             if uac & UAC_DONT_REQ_PREAUTH:
                 asrep_targets.append(obj_id)
@@ -346,13 +415,25 @@ def build_ad_graph_from_ldap(
         for target_spn in _as_list(attrs, "msDS-AllowedToDelegateTo"):
             pending_delegation.append((obj_id, target_spn))
 
+        rbcd_list = raw.get("msDS-AllowedToActOnBehalfOfOtherIdentity") or []
+        if rbcd_list:
+            pending_rbcd.append((obj_id, rbcd_list[0]))
+
         sd_list = raw.get("nTSecurityDescriptor") or []
         if sd_list:
-            pending_acl.append((obj_id, False, sd_list[0]))
+            pending_acl.append((obj_id, obj_type, sd_list[0]))
 
-    # 3. Сборка рёбер (с дедупликацией)
+    # 3. Сборка базовых рёбер
     edges_seen: Set[Tuple[str, str, str]] = set()
     edges: List[Dict[str, Any]] = []
+
+    def resolve_principal(sid: str) -> Optional[str]:
+        if sid in nodes_by_id:
+            return sid
+        # Authenticated Users / Everyone отображаем на Domain Users, если он есть
+        if sid in ("S-1-5-11", "S-1-1-0") and domain_users_id:
+            return domain_users_id
+        return None
 
     def add_edge(src: str, dst: str, rel: str):
         if not src or not dst or src == dst:
@@ -371,11 +452,9 @@ def build_ad_graph_from_ldap(
 
     if domain_sid:
         for src_id, pgid in pending_primary_group:
-            grp_sid = f"{domain_sid}-{pgid}"
-            add_edge(src_id, grp_sid, "MEMBER_OF")
+            add_edge(src_id, f"{domain_sid}-{pgid}", "MEMBER_OF")
 
     for src_id, target_spn in pending_delegation:
-        # формат SPN: service/host.domain.local
         parts = target_spn.split("/", 1)
         if len(parts) == 2:
             host = parts[1].split(":")[0].lower()
@@ -383,11 +462,16 @@ def build_ad_graph_from_ldap(
             if dst_id:
                 add_edge(src_id, dst_id, "ALLOWED_TO_DELEGATE")
 
+    for target_id, rbcd_sd in pending_rbcd:
+        for sid in _parse_rbcd_principals(rbcd_sd):
+            src_id = resolve_principal(sid)
+            if src_id:
+                add_edge(src_id, target_id, "ALLOWED_TO_ACT")
+
     if domain_node_id:
         for src_id in unconstrained_sources:
             add_edge(src_id, domain_node_id, "UNCONSTRAINED_DELEGATION")
 
-    # Виртуальная точка входа для неаутентифицированного риска (AS-REP)
     if asrep_targets:
         unauth_id = "entrypoint:unauthenticated"
         nodes_by_id[unauth_id] = {
@@ -402,15 +486,146 @@ def build_ad_graph_from_ldap(
         for tgt_id in asrep_targets:
             add_edge(unauth_id, tgt_id, "CAN_ASREP_ROAST")
 
-    # Kerberoasting: доступно любому доменному пользователю (Domain Users)
     if kerberoast_targets and domain_users_id:
         for tgt_id in kerberoast_targets:
             add_edge(domain_users_id, tgt_id, "CAN_KERBEROAST")
 
-    # ACL-рёбра (OWNS, GENERIC_ALL, WRITEDACL, WRITE_OWNER, DCSYNC)
-    for target_id, is_domain, sd_bytes in pending_acl:
-        for principal_sid, rel in _parse_security_descriptor(sd_bytes, is_domain):
-            add_edge(principal_sid, target_id, rel)
+    for target_id, target_type, sd_bytes in pending_acl:
+        for principal_sid, rel in _parse_security_descriptor(sd_bytes, target_type):
+            src_id = resolve_principal(principal_sid)
+            if src_id:
+                add_edge(src_id, target_id, rel)
+
+    # 4. Аудит GPO и gPLink (GPO_ABUSE)
+    try:
+        conn.search(
+            search_base=search_base,
+            search_filter="(objectClass=organizationalUnit)",
+            search_scope=SUBTREE,
+            attributes=["distinguishedName", "gPLink"],
+        )
+        for entry in conn.entries:
+            attrs = entry.entry_attributes_as_dict
+            ou_dn = _first_str(attrs, "distinguishedName").lower()
+            gplink = _first_str(attrs, "gPLink")
+            for m in GPLINK_GUID_RE.findall(gplink):
+                gpo_links_by_guid.setdefault(m.lower(), set()).add(ou_dn)
+
+        conn.search(
+            search_base=search_base,
+            search_filter="(objectClass=groupPolicyContainer)",
+            search_scope=SUBTREE,
+            attributes=["cn", "displayName", "nTSecurityDescriptor"],
+            controls=SD_FLAGS_CONTROL,
+        )
+        for entry in conn.entries:
+            raw = entry.entry_raw_attributes
+            attrs = entry.entry_attributes_as_dict
+            gpo_guid = _first_str(attrs, "cn").lower()
+            gpo_name = _first_str(attrs, "displayName", gpo_guid)
+            sd_list = raw.get("nTSecurityDescriptor") or []
+            if not sd_list or gpo_guid not in gpo_links_by_guid:
+                continue
+
+            abusers = [
+                (resolve_principal(sid), rel)
+                for sid, rel in _parse_security_descriptor(sd_list[0], "GPO")
+                if rel in ("GENERIC_ALL", "WRITEDACL", "WRITE_OWNER", "OWNS")
+            ]
+            abusers = [(s, r) for s, r in abusers if s]
+            if not abusers:
+                continue
+
+            gpo_id = f"gpo:{gpo_guid}"
+            nodes_by_id[gpo_id] = {
+                "id": gpo_id,
+                "type": "Group",
+                "label": f"GPO: {gpo_name}",
+                "domain": domain,
+                "isTierZero": False,
+                "enabled": True,
+                "has_spn": False,
+            }
+            for src_id, rel in abusers:
+                add_edge(src_id, gpo_id, rel)
+
+            for linked_dn in gpo_links_by_guid[gpo_guid]:
+                if domain_node_id and linked_dn == search_base.lower():
+                    add_edge(gpo_id, domain_node_id, "GPO_ABUSE")
+                else:
+                    for obj_id, obj_dn in id_to_dn.items():
+                        if obj_dn.endswith("," + linked_dn) and nodes_by_id[obj_id]["type"] in ("Computer", "User"):
+                            add_edge(gpo_id, obj_id, "GPO_ABUSE")
+    except Exception:
+        pass
+
+    # 5. Графовый ADCS (CAN_ENROLL_ESC1 -> Domain)
+    if domain_node_id:
+        try:
+            adcs_base = f"CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration,{search_base}"
+            if conn.search(
+                search_base=adcs_base,
+                search_filter="(objectClass=pKICertificateTemplate)",
+                search_scope=SUBTREE,
+                attributes=[
+                    "cn",
+                    "msPKI-Certificate-Name-Flag",
+                    "msPKI-Enrollment-Flag",
+                    "msPKI-RA-Signature",
+                    "pKIExtendedKeyUsage",
+                    "nTSecurityDescriptor",
+                ],
+                controls=SD_FLAGS_CONTROL,
+            ):
+                for entry in conn.entries:
+                    raw = entry.entry_raw_attributes
+                    attrs = entry.entry_attributes_as_dict
+                    name_flag = _first_int(attrs, "msPKI-Certificate-Name-Flag", 0)
+                    enroll_flag = _first_int(attrs, "msPKI-Enrollment-Flag", 0)
+                    ra_sig = _first_int(attrs, "msPKI-RA-Signature", 0)
+                    ekus = set(_as_list(attrs, "pKIExtendedKeyUsage"))
+                    if (
+                        (name_flag & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
+                        and ((not ekus) or bool(ekus & AUTH_EKUS))
+                        and not (enroll_flag & CT_FLAG_PEND_ALL_REQUESTS)
+                        and ra_sig == 0
+                    ):
+                        sd_list = raw.get("nTSecurityDescriptor") or []
+                        if sd_list:
+                            for sid in _parse_adcs_enrollees(sd_list[0]):
+                                src_id = resolve_principal(sid)
+                                if src_id:
+                                    add_edge(src_id, domain_node_id, "CAN_ENROLL_ESC1")
+        except Exception:
+            pass
+
+    # 6. Доменные доверия (TRUSTS)
+    if domain_node_id:
+        try:
+            conn.search(
+                search_base=search_base,
+                search_filter="(objectClass=trustedDomain)",
+                search_scope=SUBTREE,
+                attributes=["name", "trustDirection", "trustAttributes"],
+            )
+            for entry in conn.entries:
+                attrs = entry.entry_attributes_as_dict
+                tname = _first_str(attrs, "name")
+                if not tname:
+                    continue
+                tid = f"trust:{tname.lower()}"
+                nodes_by_id[tid] = {
+                    "id": tid,
+                    "type": "Domain",
+                    "label": f"Trust: {tname}",
+                    "domain": tname,
+                    "isTierZero": False,
+                    "enabled": True,
+                    "has_spn": False,
+                }
+                add_edge(domain_node_id, tid, "TRUSTS")
+        except Exception:
+            pass
 
     return {
         "schema_version": "2.0",

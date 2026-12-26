@@ -103,7 +103,7 @@ def load_graph_export(path: str | Path) -> dict[str, list[dict[str, Any]]]:
                     "src": e["source"],
                     "dst": e["target"],
                     "type": e["type"],
-                    "weight": 2.0 if e["type"] in {"GENERIC_ALL", "WRITEDACL", "OWNS", "DCSYNC"} else 1.0,
+                    "weight": 2.0 if e["type"] in {"GENERIC_ALL", "WRITEDACL", "WRITE_OWNER", "OWNS", "DCSYNC", "FORCE_CHANGE_PASSWORD", "ADD_MEMBER", "ADD_KEY_CREDENTIAL_LINK", "ALLOWED_TO_ACT", "GPO_ABUSE", "CAN_ENROLL_ESC1"} else 1.0,
                 }
                 for e in norm["edges"]
             ]
