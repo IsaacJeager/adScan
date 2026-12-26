@@ -615,6 +615,29 @@ def simulate_remediation(req: WhatIfRequest) -> dict:
 
 
 @router.get("/inventory")
+
+def _build_scanner_host_meta() -> dict:
+    import os
+    import platform
+    import socket
+
+    hostname = socket.gethostname()
+    ip = "127.0.0.1"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.168.10.10", 445))
+            ip = s.getsockname()[0]
+    except Exception:
+        pass
+    return {
+        "hostname": hostname,
+        "ip": ip,
+        "os": f"{platform.system()} {platform.release()}".strip(),
+        "role": "Scanner (External)",
+        "in_domain": False,
+        "user": os.environ.get("USER") or os.environ.get("USERNAME") or "",
+    }
+
 def get_asset_inventory() -> dict:
     """Возвращает инвентарь компьютеров и ОС AD из последнего сканирования."""
     inv_path = DATA_DIR / "latest_inventory.json"
@@ -702,6 +725,7 @@ def export_mitre_navigator_layer():
             {"label": "High / Medium Exposure", "color": "#f59e0b"},
             {"label": "Low / Informational", "color": "#3b82f6"},
         ],
+        "scanner_host": _build_scanner_host_meta()
     }
 
     return Response(
