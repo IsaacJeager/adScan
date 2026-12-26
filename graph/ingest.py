@@ -77,6 +77,38 @@ def _normalize_adscan_payload(data: dict[str, Any]) -> dict[str, list[dict[str, 
 
 def load_graph_export(path: str | Path) -> dict[str, list[dict[str, Any]]]:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        norm = _normalize_adscan_payload(raw)
+        if norm is not None:
+            nodes = []
+            for n in norm["nodes"]:
+                kind = n.get("kind", "ADObject")
+                label_map = {
+                    "User": "ADUser",
+                    "Group": "ADGroup",
+                    "Computer": "ADComputer",
+                    "Domain": "ADDomain",
+                }
+                nodes.append({
+                    "id": n["id"],
+                    "label": label_map.get(kind, kind if kind.startswith("AD") else "ADObject"),
+                    "name": n["name"],
+                    "domain": n["domain"],
+                    "high_value": bool(n["high_value"]),
+                    "enabled": True,
+                    "has_spn": False,
+                })
+            edges = [
+                {
+                    "src": e["source"],
+                    "dst": e["target"],
+                    "type": e["type"],
+                    "weight": 2.0 if e["type"] in {"GENERIC_ALL", "WRITEDACL", "OWNS", "DCSYNC"} else 1.0,
+                }
+                for e in norm["edges"]
+            ]
+            return {"nodes": nodes, "edges": edges}
+
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
 
