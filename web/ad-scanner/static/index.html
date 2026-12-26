@@ -1243,6 +1243,7 @@
       <tbody id="graph-inventory-body"></tbody>
     </table>
   </div>
+  <div id="scanner-host-banner" style="margin-top:8px;padding:8px 10px;border-radius:6px;background:#020617;border:1px dashed #334155;color:#94a3b8;font-size:12px;"></div>
 
   <!-- Блок сравнения До / После -->
   <div style="border-top:1px solid #334155;padding-top:14px;">
@@ -1409,6 +1410,11 @@
           </svg><div style="margin-top:6px;color:#64748b;">Снимков: ${hist.length} · Последний: <b>${hist[hist.length - 1].security_score}/100</b></div>`;
         }
       }
+            const sh = inv && inv.scanner_host;
+            const shEl = document.getElementById("scanner-host-banner");
+            if (sh && shEl) {
+              shEl.innerHTML = `Узел сканирования (вне домена): <b style="color:#e2e8f0;">${escHtml(sh.hostname || "")}</b> · IP: <span style="font-family:monospace;color:#38bdf8;">${escHtml(sh.ip || "")}</span> · ОС: ${escHtml(sh.os || "")}`;
+            }
             const invBody = document.getElementById("graph-inventory-body");
       if (invBody) {
         const hosts = (inv && inv.hosts) ? inv.hosts : [];
