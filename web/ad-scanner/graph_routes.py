@@ -1,5 +1,8 @@
 import os
+from collections import Counter, deque
 from pathlib import Path
+from typing import Any, Dict, List
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -10,9 +13,64 @@ router = APIRouter(prefix="/api/graph", tags=["graph"])
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 
+# Справочник MITRE ATT&CK и безопасных рекомендаций для администратора
+MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
+    "CAN_ASREP_ROAST": {
+        "mitre_id": "T1558.004",
+        "mitre_name": "AS-REP Roasting",
+        "remediation": "Set-ADAccountControl -Identity '<user>' -DoesNotRequirePreAuth $false",
+    },
+    "CAN_KERBEROAST": {
+        "mitre_id": "T1558.003",
+        "mitre_name": "Kerberoasting",
+        "remediation": "Перевести учётную запись на gMSA или задать сложный пароль длиной 25+ символов.",
+    },
+    "UNCONSTRAINED_DELEGATION": {
+        "mitre_id": "T1558",
+        "mitre_name": "Unconstrained Delegation",
+        "remediation": "Set-ADAccountControl -Identity '<obj>' -TrustedForDelegation $false",
+    },
+    "ALLOWED_TO_DELEGATE": {
+        "mitre_id": "T1558",
+        "mitre_name": "Constrained Delegation",
+        "remediation": "Проверить атрибут msDS-AllowedToDelegateTo и удалить избыточные SPN.",
+    },
+    "GENERIC_ALL": {
+        "mitre_id": "T1222.001",
+        "mitre_name": "AD ACL Abuse (GenericAll)",
+        "remediation": "Удалить избыточную ACE GenericAll в ACL целевого объекта (ADUC / dsacls).",
+    },
+    "WRITEDACL": {
+        "mitre_id": "T1222.001",
+        "mitre_name": "AD ACL Abuse (WriteDacl)",
+        "remediation": "Отозвать право WriteDacl на целевом объекте у непривилегированного субъекта.",
+    },
+    "WRITE_OWNER": {
+        "mitre_id": "T1222.001",
+        "mitre_name": "AD ACL Abuse (WriteOwner)",
+        "remediation": "Отозвать право WriteOwner и вернуть владельца объекта на Domain Admins.",
+    },
+    "OWNS": {
+        "mitre_id": "T1222.001",
+        "mitre_name": "AD Object Ownership Abuse",
+        "remediation": "Передать владение объектом группе Domain Admins.",
+    },
+    "DCSYNC": {
+        "mitre_id": "T1003.006",
+        "mitre_name": "DCSync Replication Rights",
+        "remediation": "Удалить права DS-Replication-Get-Changes(-All) на корневом объекте домена.",
+    },
+    "MEMBER_OF": {
+        "mitre_id": "T1078.002",
+        "mitre_name": "Domain Group Membership",
+        "remediation": "Remove-ADGroupMember -Identity '<group>' -Members '<user>'",
+    },
+}
+
 
 class IngestRequest(BaseModel):
     filename: str
+    clear_existing: bool = True
 
 
 def _client() -> Neo4jGraphClient:
@@ -23,15 +81,91 @@ def _client() -> Neo4jGraphClient:
     )
 
 
+def _resolve_data_file(filename: str) -> Path:
+    target = (DATA_DIR / filename).resolve()
+    if not target.is_relative_to(DATA_DIR.resolve()) or not target.is_file():
+        raise HTTPException(status_code=400, detail=f"Invalid export file path: {filename}")
+    return target
+
+
+def _compute_snapshot_paths(payload: Dict[str, Any], max_hops: int = 6) -> List[Dict[str, Any]]:
+    """
+    Быстрый локальный BFS-расчёт кратчайших путей от непривилегированных узлов
+    к Tier Zero для режима сравнения 'До / После' без перезаписи Neo4j.
+    """
+    nodes = {n["id"]: n for n in payload["nodes"]}
+    adj: Dict[str, List[Dict[str, Any]]] = {}
+    for e in payload["edges"]:
+        adj.setdefault(e["src"], []).append(e)
+
+    tz_ids = {nid for nid, n in nodes.items() if n.get("high_value")}
+    results: List[Dict[str, Any]] = []
+
+    for src_id, src_node in nodes.items():
+        if src_id in tz_ids:
+            continue
+        # BFS до каждого достижимого Tier Zero узла
+        queue = deque([(src_id, [src_node["name"]], [], 0.0)])
+        visited = {src_id}
+        while queue:
+            curr, path_nodes, path_edges, score = queue.popleft()
+            if len(path_edges) >= max_hops:
+                continue
+            for edge in adj.get(curr, []):
+                nxt = edge["dst"]
+                if nxt in visited:
+                    continue
+                nxt_node = nodes.get(nxt)
+                if not nxt_node:
+                    continue
+                new_nodes = path_nodes + [nxt_node["name"]]
+                new_edges = path_edges + [edge["type"]]
+                new_score = score + float(edge.get("weight", 1.0))
+                if nxt in tz_ids:
+                    results.append(
+                        {
+                            "source": src_node["name"],
+                            "target": nxt_node["name"],
+                            "hops": len(new_edges),
+                            "nodes": new_nodes,
+                            "edges": new_edges,
+                            "risk_score": round(new_score, 2),
+                        }
+                    )
+                else:
+                    visited.add(nxt)
+                    queue.append((nxt, new_nodes, new_edges, new_score))
+
+    results.sort(key=lambda x: (-x["risk_score"], x["hops"], x["source"]))
+    return results
+
+
+def _security_score(paths: List[Dict[str, Any]], total_risk_edges: int) -> int:
+    """Индекс защищённости домена (0..100): 100 — нет путей к Tier Zero и рисковых рёбер."""
+    penalty = len(paths) * 8 + sum(p["risk_score"] for p in paths) * 2 + total_risk_edges * 3
+    return max(0, min(100, int(round(100 - penalty))))
+
+
+@router.get("/snapshots")
+def list_snapshots() -> dict:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    files = sorted(
+        [p.name for p in DATA_DIR.glob("*.json") if p.is_file()],
+        key=lambda name: (DATA_DIR / name).stat().st_mtime,
+        reverse=True,
+    )
+    return {"count": len(files), "snapshots": files}
+
+
 @router.post("/ingest")
 def ingest_graph(req: IngestRequest) -> dict:
-    target = (DATA_DIR / req.filename).resolve()
-    if not target.is_relative_to(DATA_DIR.resolve()) or not target.is_file():
-        raise HTTPException(status_code=400, detail="Invalid export file path")
-
+    target = _resolve_data_file(req.filename)
     payload = load_graph_export(target)
     client = _client()
     try:
+        if req.clear_existing:
+            with client.driver.session() as session:
+                session.run("MATCH (n) DETACH DELETE n")
         client.ensure_constraints()
         client.upsert_graph(payload["nodes"], payload["edges"])
     finally:
@@ -40,18 +174,20 @@ def ingest_graph(req: IngestRequest) -> dict:
     return {
         "status": "ok",
         "file": req.filename,
+        "cleared_previous": req.clear_existing,
         "nodes_loaded": len(payload["nodes"]),
         "edges_loaded": len(payload["edges"]),
     }
 
 
 @router.get("/paths")
-def get_attack_paths(max_hops: int = 6, limit: int = 25) -> dict:
-    query = """
+def get_attack_paths(max_hops: int = 6, limit: int = 25, include_tier_zero_sources: bool = False) -> dict:
+    tz_filter = "" if include_tier_zero_sources else "AND coalesce(src.high_value, false) = false"
+    query = f"""
     MATCH p = shortestPath(
-      (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {high_value: true})
+      (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {{high_value: true}})
     )
-    WHERE src <> dst AND length(p) <= $max_hops
+    WHERE src <> dst {tz_filter} AND length(p) <= $max_hops
     RETURN src.name AS source,
            dst.name AS target,
            length(p) AS hops,
@@ -68,4 +204,147 @@ def get_attack_paths(max_hops: int = 6, limit: int = 25) -> dict:
     finally:
         client.close()
 
+    for p in paths:
+        mitre_tags = []
+        for edge_type in p.get("edges", []):
+            info = MITRE_REMEDIATION.get(edge_type)
+            if info and info["mitre_id"] not in mitre_tags:
+                mitre_tags.append(info["mitre_id"])
+        p["mitre_techniques"] = mitre_tags
+
     return {"count": len(paths), "paths": paths}
+
+
+@router.get("/chokepoints")
+def get_chokepoints(max_hops: int = 6, limit: int = 10) -> dict:
+    """
+    Находит узкие горлышки (рёбра и промежуточные узлы), через которые проходит
+    наибольшее количество путей эскалации к Tier Zero.
+    """
+    query = """
+    MATCH p = shortestPath(
+      (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {high_value: true})
+    )
+    WHERE src <> dst AND coalesce(src.high_value, false) = false AND length(p) <= $max_hops
+    UNWIND relationships(p) AS r
+    WITH startNode(r).name AS from_node,
+         r.type AS relation,
+         endNode(r).name AS to_node,
+         count(*) AS paths_through,
+         avg(coalesce(r.weight, 1.0)) AS weight
+    RETURN from_node, relation, to_node, paths_through, weight
+    ORDER BY paths_through DESC, weight DESC
+    LIMIT $limit
+    """
+    client = _client()
+    try:
+        with client.driver.session() as session:
+            rows = session.run(query, max_hops=max_hops, limit=limit).data()
+    finally:
+        client.close()
+
+    enriched = []
+    for row in rows:
+        meta = MITRE_REMEDIATION.get(row["relation"], {})
+        enriched.append(
+            {
+                **row,
+                "mitre_id": meta.get("mitre_id", "N/A"),
+                "mitre_name": meta.get("mitre_name", row["relation"]),
+                "remediation": meta.get("remediation", "Ограничить права доступа для данного ребра."),
+            }
+        )
+    return {"count": len(enriched), "chokepoints": enriched}
+
+
+@router.get("/metrics")
+def get_graph_metrics(max_hops: int = 6) -> dict:
+    client = _client()
+    try:
+        with client.driver.session() as session:
+            node_stats = session.run(
+                """
+                MATCH (n:ADObject)
+                RETURN count(n) AS total_nodes,
+                       sum(CASE WHEN n.high_value THEN 1 ELSE 0 END) AS tier_zero_nodes
+                """
+            ).single()
+            edge_rows = session.run(
+                """
+                MATCH ()-[r:ATTACK_EDGE]->()
+                RETURN r.type AS type, count(r) AS cnt
+                """
+            ).data()
+            paths = session.run(
+                """
+                MATCH p = shortestPath(
+                  (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {high_value: true})
+                )
+                WHERE src <> dst AND coalesce(src.high_value, false) = false AND length(p) <= $max_hops
+                RETURN reduce(w = 0.0, r IN relationships(p) | w + coalesce(r.weight, 1.0)) AS risk_score
+                """,
+                max_hops=max_hops,
+            ).data()
+    finally:
+        client.close()
+
+    edges_by_type = {r["type"]: r["cnt"] for r in edge_rows}
+    risk_edges = sum(cnt for t, cnt in edges_by_type.items() if t != "MEMBER_OF")
+    score = _security_score(paths, risk_edges)
+
+    return {
+        "security_score": score,
+        "total_nodes": node_stats["total_nodes"] if node_stats else 0,
+        "tier_zero_nodes": node_stats["tier_zero_nodes"] if node_stats else 0,
+        "total_edges": sum(edges_by_type.values()),
+        "edges_by_type": edges_by_type,
+        "attack_paths_to_tier_zero": len(paths),
+        "max_path_risk_score": max((p["risk_score"] for p in paths), default=0.0),
+    }
+
+
+@router.get("/diff")
+def diff_snapshots(before: str, after: str, max_hops: int = 6) -> dict:
+    """Сравнение двух снимков 'До / После' устранения уязвимостей."""
+    before_payload = load_graph_export(_resolve_data_file(before))
+    after_payload = load_graph_export(_resolve_data_file(after))
+
+    before_paths = _compute_snapshot_paths(before_payload, max_hops=max_hops)
+    after_paths = _compute_snapshot_paths(after_payload, max_hops=max_hops)
+
+    def _sig(p: Dict[str, Any]) -> str:
+        return " -> ".join(p["nodes"]) + " | " + ",".join(p["edges"])
+
+    before_map = {_sig(p): p for p in before_paths}
+    after_map = {_sig(p): p for p in after_paths}
+
+    remediated = [before_map[k] for k in before_map if k not in after_map]
+    introduced = [after_map[k] for k in after_map if k not in before_map]
+
+    before_risk_edges = sum(1 for e in before_payload["edges"] if e["type"] != "MEMBER_OF")
+    after_risk_edges = sum(1 for e in after_payload["edges"] if e["type"] != "MEMBER_OF")
+
+    score_before = _security_score(before_paths, before_risk_edges)
+    score_after = _security_score(after_paths, after_risk_edges)
+
+    return {
+        "before_file": before,
+        "after_file": after,
+        "security_score_before": score_before,
+        "security_score_after": score_after,
+        "security_score_delta": score_after - score_before,
+        "paths_before": len(before_paths),
+        "paths_after": len(after_paths),
+        "paths_remediated_count": len(remediated),
+        "paths_introduced_count": len(introduced),
+        "remediated_paths": remediated[:20],
+        "introduced_paths": introduced[:20],
+        "edge_type_delta": {
+            k: after_cnt - before_cnt
+            for k in set(Counter(e["type"] for e in before_payload["edges"]))
+            | set(Counter(e["type"] for e in after_payload["edges"]))
+            for before_cnt in [sum(1 for e in before_payload["edges"] if e["type"] == k)]
+            for after_cnt in [sum(1 for e in after_payload["edges"] if e["type"] == k)]
+            if after_cnt != before_cnt
+        },
+    }

@@ -70,6 +70,8 @@ class ScanResult:
     high_count: int = 0
     medium_count: int = 0
     findings: List[Finding] = field(default_factory=list)
+    graph_file: Optional[str] = None
+    graph_payload: Optional[Dict[str, Any]] = None
 
     def add_finding(self, f: Finding):
         self.findings.append(f)
@@ -101,6 +103,7 @@ class ScanResult:
             "high_count": self.high_count,
             "medium_count": self.medium_count,
             "findings": [asdict(f) for f in self.findings],
+            "graph_file": self.graph_file,
         }
 
 
@@ -618,6 +621,23 @@ def _run_authenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str) -
             if not hosts_to_check and dc_ip:
                 hosts_to_check = [dc_ip]
             _run_smb_signing_audit(result, hosts_to_check)
+
+        # 4. Безопасный read-only сбор графа AD (объекты, членство, ACL, векторы рисков)
+        try:
+            from graph.ad_graph_builder import build_ad_graph_from_ldap
+            result.graph_payload = build_ad_graph_from_ldap(
+                conn=conn,
+                search_base=cfg.search_base,
+                domain=cfg.domain,
+                dc_ip=dc_ip,
+            )
+            log.info(
+                "Граф AD собран: %d узлов, %d рёбер",
+                len(result.graph_payload.get("nodes", [])),
+                len(result.graph_payload.get("edges", [])),
+            )
+        except Exception as graph_err:
+            log.warning("Не удалось собрать граф AD: %s", graph_err)
 
     except LDAPException as e:
         log.exception("Ошибка при выполнении LDAP-поиска")

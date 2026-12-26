@@ -124,6 +124,30 @@ async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
                 STATE.progress = ""
         return
 
+    # Автосохранение графа в data/ и загрузка в Neo4j
+    if getattr(result, "graph_payload", None) and result.status != "error":
+        try:
+            from graph.ad_graph_builder import save_graph_snapshot
+            from graph_routes import DATA_DIR, IngestRequest, ingest_graph
+
+            ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            filename = f"scan_{ts}_{scan_id[:8]}.json"
+            await loop.run_in_executor(
+                None, save_graph_snapshot, result.graph_payload, DATA_DIR, filename
+            )
+            result.graph_file = filename
+            ingest_res = await loop.run_in_executor(
+                None, ingest_graph, IngestRequest(filename=filename, clear_existing=True)
+            )
+            log.info(
+                "Граф %s загружен в Neo4j (%d узлов, %d рёбер)",
+                filename,
+                ingest_res.get("nodes_loaded", 0),
+                ingest_res.get("edges_loaded", 0),
+            )
+        except Exception as graph_sync_err:
+            log.warning("Ошибка автозагрузки графа в Neo4j: %s", graph_sync_err)
+
     finished_iso = datetime.now(timezone.utc).isoformat()
     async with STATE.lock:
         if STATE.scan_id != scan_id:
