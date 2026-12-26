@@ -1186,6 +1186,19 @@
     </table>
   </div>
 
+  <!-- Evidence Card по объекту AD -->
+  <div style="margin:12px 0 14px;padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <strong style="font-size:13px;color:#e2e8f0;">Evidence Card:</strong>
+      <input id="evidence-target-input" type="text" value="svc_sql" placeholder="svc_sql или WIN-VG40QU2H943.diplom.local"
+             style="padding:6px 10px;border-radius:6px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:13px;min-width:260px;">
+      <button type="button" id="evidence-load-btn" style="padding:6px 12px;border-radius:6px;border:none;background:#2563eb;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Показать паспорт</button>
+      <a id="evidence-md-link" href="/api/graph/evidence/svc_sql?format=md" download="evidence_svc_sql.md"
+         style="padding:6px 12px;border-radius:6px;background:#334155;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Скачать .md</a>
+    </div>
+    <pre id="evidence-card-preview" style="display:none;margin-top:10px;padding:10px;border-radius:6px;background:#020617;color:#cbd5e1;font-size:12px;overflow-x:auto;white-space:pre-wrap;"></pre>
+  </div>
+
   <!-- Соответствие стандартам CIS / NIST и динамика -->
   <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin:12px 0 16px;">
     <div style="padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
@@ -1628,6 +1641,27 @@
       } finally {
         bhInput.value = "";
       }
+    });
+  }
+
+  const evInput = document.getElementById("evidence-target-input");
+  const evBtn = document.getElementById("evidence-load-btn");
+  const evLink = document.getElementById("evidence-md-link");
+  const evPre = document.getElementById("evidence-card-preview");
+  if (evInput && evBtn && evLink && evPre) {
+    const syncLink = () => {
+      const val = (evInput.value || "svc_sql").trim();
+      evLink.href = `/api/graph/evidence/${encodeURIComponent(val)}?format=md`;
+      evLink.download = `evidence_${val.replace(/[^a-zA-Z0-9._-]/g, "_")}.md`;
+    };
+    evInput.addEventListener("input", syncLink);
+    evBtn.addEventListener("click", async () => {
+      const val = (evInput.value || "svc_sql").trim();
+      syncLink();
+      const res = await fetch(`/api/graph/evidence/${encodeURIComponent(val)}?format=md`);
+      const text = await res.text();
+      evPre.style.display = "block";
+      evPre.textContent = text;
     });
   }
 

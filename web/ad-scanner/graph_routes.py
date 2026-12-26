@@ -781,3 +781,31 @@ def get_compliance_and_history() -> dict:
     comp = evaluate_compliance(findings=findings, tier_zero_paths=tz_paths)
     history = build_score_history(DATA_DIR, limit=12)
     return {**comp, "history": history}
+
+
+@router.get("/evidence/{object_name:path}")
+def export_evidence_card(object_name: str, format: str = "json"):
+    """Экспортирует краткий паспорт находки (Evidence Card) по объекту AD в JSON или Markdown."""
+    import database
+    from graph.evidence_card import build_evidence_card, render_evidence_card_markdown
+
+    latest = database.get_latest_scan() or {}
+    domain = str(latest.get("target_domain") or "diplom.local")
+    findings = latest.get("findings") or []
+    topo = get_graph_topology(limit_nodes=500)
+
+    card = build_evidence_card(
+        object_name=object_name,
+        domain=domain,
+        findings=findings,
+        topo_nodes=topo.get("nodes", []),
+        topo_edges=topo.get("edges", []),
+    )
+    if format.lower() == "md":
+        safe_name = "".join(c if c.isalnum() or c in "._-" else "_" for c in object_name)
+        return Response(
+            content=render_evidence_card_markdown(card),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="evidence_{safe_name}.md"'},
+        )
+    return card
