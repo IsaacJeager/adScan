@@ -642,6 +642,74 @@ def _audit_acl_edges_from_graph(result, Finding):
         )
 
 
+
+def _audit_smb_signing_passive(dc_ip: str, result, Finding):
+    """Пассивная проверка SMB Signing по TCP 445 (без эксплуатации)."""
+    import socket
+    if not dc_ip:
+        return
+    try:
+        with socket.create_connection((dc_ip, 445), timeout=2) as s:
+            # SMB2 Negotiate (минимальная проверка доступности порта/сервиса)
+            s.settimeout(2)
+            req = bytes.fromhex(
+                "00000064fe534d42400000000000000000000000"
+                "0000000000000000000000000000000000000000"
+                "2400010002021002000000000000000000000000"
+                "0000000000000000000000000000000000000000"
+            )
+            s.sendall(req)
+            resp = s.recv(256)
+            if len(resp) >= 72 and resp[4:8] == b"\xfeSMB":
+                flags = resp[44]
+                signing_required = bool(flags & 0x02)
+                if not signing_required:
+                    result.add_finding(
+                        Finding(
+                            username=dc_ip,
+                            display_name=f"SMB Signing ({dc_ip}:445)",
+                            status="vulnerable",
+                            vulnerability="SMB Signing Not Required (T1557.001)",
+                            severity="high",
+                            description=f"Хост {dc_ip} отвечает по SMB2 без обязательного SMB Signing (риск NTLM Relay).",
+                            remediation="Включить GPO: Microsoft network server: Digitally sign communications (always) = Enabled.",
+                            category="network",
+                        )
+                    )
+    except Exception:
+        return
+
+
+def _audit_sysvol_cpassword_passive(cfg, dc_ip: str, result, Finding):
+    """Пассивный поиск устаревших cpassword в XML-файлах SYSVOL (если смонтировано или доступно)."""
+    import re
+    sysvol_candidates = [
+        Path("/mnt/sysvol") / cfg.domain / "Policies",
+        Path("/var/lib/adscan/sysvol") / cfg.domain / "Policies",
+    ]
+    pat = re.compile(r"cpassword\s*=\s*["'][^"']+["']", re.IGNORECASE)
+    for base in sysvol_candidates:
+        if not base.exists():
+            continue
+        for xml_file in base.rglob("*.xml"):
+            try:
+                content = xml_file.read_text(encoding="utf-8", errors="ignore")
+                if pat.search(content):
+                    result.add_finding(
+                        Finding(
+                            username=xml_file.name,
+                            display_name=f"SYSVOL cpassword ({xml_file.parent.name})",
+                            status="vulnerable",
+                            vulnerability="GPP cpassword Found in SYSVOL (T1552.006)",
+                            severity="critical",
+                            description=f"В файле политик {xml_file} найден атрибут cpassword.",
+                            remediation="Удалить XML с cpassword, сменить пароль учётной записи и перейти на LAPS/gMSA.",
+                            category="policy",
+                        )
+                    )
+            except Exception:
+                continue
+
 def run_advanced_audits(conn, cfg, dc_ip: str, result, Finding):
     """Запускает полный набор безопасных read-only проверок гигиены и инвентаризации AD."""
     _audit_machine_account_quota(conn, cfg.search_base, result, Finding)
@@ -654,4 +722,6 @@ def run_advanced_audits(conn, cfg, dc_ip: str, result, Finding):
     _audit_sensitive_groups(conn, cfg.search_base, result, Finding)
     _audit_adcs_templates(conn, cfg.search_base, result, Finding)
     _audit_adcs_esc8_http(dc_ip, result, Finding)
+    _audit_smb_signing_passive(dc_ip, result, Finding)
+    _audit_sysvol_cpassword_passive(cfg, dc_ip, result, Finding)
     _audit_acl_edges_from_graph(result, Finding)
