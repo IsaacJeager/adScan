@@ -1202,6 +1202,7 @@
       </label>
     </div>
     <div id="proof-status" style="font-size:12px;color:#94a3b8;margin-bottom:6px;">Ожидание запуска или чтения артефактов.</div>
+    <div id="proof-checks-summary" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;"></div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1764,27 +1765,85 @@
   const proofRefreshBtn = document.getElementById("proof-refresh-btn");
   const proofReveal = document.getElementById("proof-reveal");
   const proofStatus = document.getElementById("proof-status");
+  const proofChecksSummary = document.getElementById("proof-checks-summary");
   const proofBody = document.getElementById("proof-hashes-body");
+  let proofPollTimer = null;
 
-  async function loadProofHashes() {
-    if (!proofBody) return;
-    const reveal = !!(proofReveal && proofReveal.checked);
-    const res = await fetch(`/api/proof/hashes?reveal=${reveal}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    const rows = data.hashes || [];
-    if (!rows.length) {
-      proofBody.innerHTML = `<tr><td colspan="4" style="padding:6px;color:#64748b;">Хэши пока не собраны (нет файлов в artifacts/lab_proof).</td></tr>`;
+  function renderProofChecks(summary, job) {
+    if (!proofChecksSummary) return;
+    const checks = (summary && Array.isArray(summary.checks)) ? summary.checks : [];
+    if (!checks.length) {
+      proofChecksSummary.innerHTML = "";
       return;
     }
-    proofBody.innerHTML = rows.map(r => `
-      <tr style="border-bottom:1px solid #0f172a;">
-        <td style="padding:5px;font-weight:600;color:#f8fafc;">${escHtml(r.account || "")}</td>
-        <td style="padding:5px;color:#fbbf24;">${escHtml(r.hash_type || "")}</td>
-        <td style="padding:5px;color:#94a3b8;">${escHtml(r.source || "")}</td>
-        <td style="padding:5px;font-family:monospace;color:#7dd3fc;word-break:break-all;">${escHtml(r.nt_hash || "")}</td>
-      </tr>
-    `).join("");
+    proofChecksSummary.innerHTML = checks.map(c => {
+      const status = c.status || "unknown";
+      const category = c.category || "";
+      const code = c.code || "";
+      const rc = (c.returncode !== undefined && c.returncode !== null) ? `rc=${c.returncode}` : "rc=n/a";
+      const isOk = status === "ok" && (!category || category === "ok");
+      const palette = isOk
+        ? { border: "#166534", bg: "#052e16", color: "#86efac" }
+        : category === "auth_error"
+          ? { border: "#9a3412", bg: "#431407", color: "#fdba74" }
+          : category === "privilege_error"
+            ? { border: "#7e22ce", bg: "#3b0764", color: "#e9d5ff" }
+            : { border: "#991b1b", bg: "#450a0a", color: "#fca5a5" };
+      const { border, bg, color } = palette;
+      const label = [c.tool || "tool", status, category, code, rc].filter(Boolean).join(" · ");
+      return `<span title="${escHtml(c.detail || "")}" style="padding:3px 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${color};font-family:monospace;">${escHtml(label)}</span>`;
+    }).join("");
+
+    if (proofStatus) {
+      const jobState = (job && job.state) ? job.state : "idle";
+      const failed = checks.filter(c => c.status !== "ok" || (c.category && c.category !== "ok"));
+      if (jobState === "running") {
+        proofStatus.textContent = `Выполняется проверка (${job.target || ""})...`;
+      } else if (failed.length) {
+        const details = failed.map(c => `${c.tool}: [${c.category || c.status}/${c.code || ""}] ${c.detail || ""}`).join(" | ");
+        proofStatus.textContent = `Завершено с ошибками (${jobState}): ${details}`;
+      } else {
+        proofStatus.textContent = `Успешно (${jobState})${summary.generated_at ? ` · ${summary.generated_at}` : ""}.`;
+      }
+    }
+  }
+
+  async function loadProofHashes() {
+    if (!proofBody) return null;
+    const reveal = !!(proofReveal && proofReveal.checked);
+    const res = await fetch(`/api/proof/hashes?reveal=${reveal}`);
+    if (!res.ok) {
+      if (proofStatus) proofStatus.textContent = `Ошибка загрузки /api/proof/hashes: HTTP ${res.status}`;
+      return null;
+    }
+    const data = await res.json();
+    renderProofChecks(data.summary, data.job);
+    const rows = data.hashes || [];
+    proofBody.innerHTML = rows.length
+      ? rows.map(r => `
+          <tr style="border-bottom:1px solid #0f172a;">
+            <td style="padding:5px;font-weight:600;color:#f8fafc;">${escHtml(r.account || "")}</td>
+            <td style="padding:5px;color:#fbbf24;">${escHtml(r.hash_type || "")}</td>
+            <td style="padding:5px;color:#94a3b8;">${escHtml(r.source || "")}</td>
+            <td style="padding:5px;font-family:monospace;color:#7dd3fc;word-break:break-all;">${escHtml(r.nt_hash || "")}</td>
+          </tr>
+        `).join("")
+      : `<tr><td colspan="4" style="padding:6px;color:#64748b;">Хэши пока не собраны (нет файлов в artifacts/lab_proof).</td></tr>`;
+    return data;
+  }
+
+  function stopProofPolling() {
+    if (proofPollTimer) { clearInterval(proofPollTimer); proofPollTimer = null; }
+  }
+
+  function startProofPolling() {
+    stopProofPolling();
+    let ticks = 0;
+    proofPollTimer = setInterval(async () => {
+      ticks += 1;
+      const data = await loadProofHashes();
+      if (!data || !data.job || data.job.state !== "running" || ticks >= 45) stopProofPolling();
+    }, 2000);
   }
 
   if (proofRunBtn) {
@@ -1792,15 +1851,16 @@
       const user = (document.getElementById("proof-user")?.value || "svc_sql").trim();
       const password = document.getElementById("proof-pass")?.value || "";
       const include_secretsdump = !!document.getElementById("proof-secretsdump")?.checked;
-      proofStatus.textContent = "Запущена фоновая верификация на стенде...";
+      if (proofStatus) proofStatus.textContent = "Запущена фоновая верификация на стенде...";
       const res = await fetch("/api/proof/run", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({user, password, include_secretsdump}),
       });
       const out = await res.json();
-      proofStatus.textContent = `Задача: ${out.status} (${out.target}). Обновите через пару секунд.`;
-      setTimeout(loadProofHashes, 2500);
+      if (proofStatus) proofStatus.textContent = `Задача: ${out.status} (${out.target || ""}). Опрос статуса...`;
+      await loadProofHashes();
+      startProofPolling();
     });
   }
   if (proofRefreshBtn) proofRefreshBtn.addEventListener("click", loadProofHashes);

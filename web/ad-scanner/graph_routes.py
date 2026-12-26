@@ -818,7 +818,36 @@ def get_compliance_and_history() -> dict:
     tz_paths = int(paths_data.get("count") or 0)
 
     comp = evaluate_compliance(findings=findings, tier_zero_paths=tz_paths)
-    history = build_score_history(DATA_DIR, limit=12)
+    history = []
+    if DATA_DIR.exists():
+        snap_files = sorted(
+            (
+                f for f in DATA_DIR.glob("*.json")
+                if f.name != "latest_inventory.json" and not f.name.startswith("bh_import_")
+            ),
+            key=lambda f: f.stat().st_mtime,
+        )[-12:]
+        for f in snap_files:
+            try:
+                payload = load_graph_export(f)
+                nodes = payload.get("nodes") or []
+                edges = payload.get("edges") or []
+                if not nodes:
+                    continue
+                paths = _compute_snapshot_paths(payload, max_hops=6)
+                risk_edges = sum(1 for e in edges if e.get("type") != "MEMBER_OF")
+                history.append(
+                    {
+                        "snapshot": f.name,
+                        "generated_at": str(payload.get("generated_at") or "")[:16],
+                        "security_score": _security_score(paths, risk_edges),
+                        "nodes": len(nodes),
+                        "risk_edges": risk_edges,
+                        "paths": len(paths),
+                    }
+                )
+            except Exception:
+                continue
     return {**comp, "history": history}
 
 
