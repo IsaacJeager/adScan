@@ -11,3 +11,9 @@ ENV/
 web/ad-scanner/scans.db
 *.db
 *.sqlite3
+
+# Локальные артефакты стенда и сторонний репо
+external/adscan/
+commands
+data/*.json
+!data/diplom_live.json

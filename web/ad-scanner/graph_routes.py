@@ -615,6 +615,21 @@ def simulate_remediation(req: WhatIfRequest) -> dict:
 
 
 @router.get("/inventory")
+def api_get_inventory() -> dict:
+    """Возвращает инвентарь компьютеров AD и метаданные внешнего узла сканирования."""
+    data = get_asset_inventory()
+    if not isinstance(data, dict):
+        data = {}
+    hosts = data.get("hosts") if isinstance(data.get("hosts"), list) else []
+    return {
+        "generated_at": data.get("generated_at", ""),
+        "domain": data.get("domain", "diplom.local"),
+        "total_hosts": len(hosts),
+        "eol_count": sum(1 for h in hosts if h.get("is_eol")),
+        "hosts": hosts,
+        "scanner_host": _build_scanner_host_meta(),
+    }
+
 
 def _build_scanner_host_meta() -> dict:
     import os
