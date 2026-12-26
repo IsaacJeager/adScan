@@ -639,6 +639,13 @@ def _run_authenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str) -
         except Exception as graph_err:
             log.warning("Не удалось собрать граф AD: %s", graph_err)
 
+        # 5. Расширенный пассивный аудит (MAQ, LDAP Signing, krbtgt, LAPS, ADCS, ACL)
+        try:
+            from advanced_audits import run_advanced_audits
+            run_advanced_audits(conn, cfg, dc_ip, result, Finding)
+        except Exception as adv_err:
+            log.warning("Ошибка расширенного аудита AD: %s", adv_err)
+
     except LDAPException as e:
         log.exception("Ошибка при выполнении LDAP-поиска")
         result.status = "error"

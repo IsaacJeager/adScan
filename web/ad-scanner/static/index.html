@@ -1065,89 +1065,209 @@
     });
   </script>
 
-<section id="neo4j-graph-panel" style="margin:24px auto;max-width:1200px;padding:16px;border:1px solid #334155;border-radius:10px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
-    <h3 style="margin:0;font-size:18px;">Attack Paths (Neo4j)</h3>
-    <span id="graph-status" style="font-size:13px;color:#94a3b8;">Idle</span>
+<section id="neo4j-graph-panel" style="margin:24px auto;max-width:1200px;padding:18px;border:1px solid #334155;border-radius:12px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+    <div>
+      <h2 style="margin:0;font-size:18px;font-weight:700;color:#f8fafc;">Neo4j Attack Graph &amp; Risk Analytics</h2>
+      <span id="graph-status" style="font-size:12px;color:#94a3b8;">Готово</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <select id="graph-filename" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;min-width:240px;"></select>
+      <button id="graph-ingest-btn" style="padding:6px 12px;border-radius:6px;border:none;background:#2563eb;color:#fff;cursor:pointer;font-size:13px;">Загрузить в Neo4j</button>
+      <button id="graph-refresh-btn" style="padding:6px 12px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:13px;">Обновить</button>
+      <a href="/api/graph/report" target="_blank" style="padding:6px 12px;border-radius:6px;background:#059669;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">HTML / PDF отчёт</a>
+    </div>
   </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-    <input id="graph-filename" type="text" value="sample_ad_graph.json" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;min-width:220px;" />
-    <button id="btn-graph-ingest" type="button" style="padding:6px 12px;border-radius:6px;border:0;background:#2563eb;color:#fff;cursor:pointer;">Ingest</button>
-    <button id="btn-graph-refresh" type="button" style="padding:6px 12px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;cursor:pointer;">Refresh Paths</button>
+
+  <!-- KPI карточки графа -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px;">
+    <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;">
+      <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">Индекс защищённости</div>
+      <div id="kpi-sec-score" style="font-size:24px;font-weight:700;color:#22c55e;">—</div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;">
+      <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">Узлы AD / Tier Zero</div>
+      <div id="kpi-nodes" style="font-size:24px;font-weight:700;color:#f8fafc;">—</div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;">
+      <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">Связи в графе</div>
+      <div id="kpi-edges" style="font-size:24px;font-weight:700;color:#38bdf8;">—</div>
+    </div>
+    <div style="background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px;">
+      <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;">Путей к Tier Zero</div>
+      <div id="kpi-paths" style="font-size:24px;font-weight:700;color:#f59e0b;">—</div>
+    </div>
   </div>
-  <div id="graph-paths-summary" style="font-size:13px;color:#cbd5e1;margin-bottom:8px;"></div>
-  <div style="overflow-x:auto;">
+
+  <!-- Таблица путей атаки -->
+  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Кратчайшие пути эскалации к Tier Zero</h3>
+  <div style="overflow-x:auto;margin-bottom:16px;">
     <table id="graph-paths-table" style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead>
         <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
-          <th style="padding:8px;">Source</th>
-          <th style="padding:8px;">Target</th>
-          <th style="padding:8px;">Hops</th>
-          <th style="padding:8px;">Risk</th>
-          <th style="padding:8px;">Path</th>
-          <th style="padding:8px;">Edges</th>
+          <th style="padding:6px;">Источник &rarr; Цель</th>
+          <th style="padding:6px;">Цепочка узлов</th>
+          <th style="padding:6px;">Векторы</th>
+          <th style="padding:6px;">MITRE</th>
+          <th style="padding:6px;">Хопы</th>
+          <th style="padding:6px;">Risk</th>
         </tr>
       </thead>
-      <tbody></tbody>
+      <tbody id="graph-paths-body"></tbody>
     </table>
+  </div>
+
+  <!-- Таблица Choke Points -->
+  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Узкие горлышки (Choke Points) и план исправления</h3>
+  <div style="overflow-x:auto;margin-bottom:16px;">
+    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead>
+        <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+          <th style="padding:6px;">Связь</th>
+          <th style="padding:6px;">Вектор</th>
+          <th style="padding:6px;">MITRE</th>
+          <th style="padding:6px;">Путей через узел</th>
+          <th style="padding:6px;">Рекомендация (PowerShell / AD)</th>
+        </tr>
+      </thead>
+      <tbody id="graph-choke-body"></tbody>
+    </table>
+  </div>
+
+  <!-- Блок сравнения До / После -->
+  <div style="border-top:1px solid #334155;padding-top:14px;">
+    <h3 style="margin:0 0 10px;font-size:14px;color:#cbd5e1;">Сравнение снимков «До / После» (Remediation Diff)</h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+      <label style="font-size:12px;color:#94a3b8;">До:</label>
+      <select id="diff-before" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;"></select>
+      <label style="font-size:12px;color:#94a3b8;">После:</label>
+      <select id="diff-after" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;"></select>
+      <button id="diff-run-btn" style="padding:6px 12px;border-radius:6px;border:none;background:#7c3aed;color:#fff;cursor:pointer;font-size:13px;">Сравнить</button>
+    </div>
+    <div id="diff-output" style="font-size:13px;color:#cbd5e1;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:10px;display:none;"></div>
   </div>
 </section>
 
 <script>
 (function () {
   const statusEl = document.getElementById("graph-status");
-  const tbody = document.querySelector("#graph-paths-table tbody");
-  const summaryEl = document.getElementById("graph-paths-summary");
-  const fileInput = document.getElementById("graph-filename");
-  if (!statusEl || !tbody || !summaryEl || !fileInput) return;
+  const fileSelect = document.getElementById("graph-filename");
+  const diffBefore = document.getElementById("diff-before");
+  const diffAfter = document.getElementById("diff-after");
+  const diffOut = document.getElementById("diff-output");
 
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-  }[c]));
+  function escHtml(v) {
+    return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
 
-  async function loadPaths() {
-    statusEl.textContent = "Loading...";
+  async function loadSnapshots() {
     try {
-      const res = await fetch("/api/graph/paths?max_hops=6&limit=25");
-      if (!res.ok) throw new Error("HTTP " + res.status);
+      const res = await fetch("/api/graph/snapshots");
       const data = await res.json();
-      const paths = Array.isArray(data.paths) ? data.paths : [];
-      summaryEl.textContent = `Paths: ${data.count ?? paths.length}`;
-      tbody.innerHTML = paths.map((p) => `
-        <tr style="border-bottom:1px solid #1e293b;">
-          <td style="padding:8px;">${esc(p.source)}</td>
-          <td style="padding:8px;">${esc(p.target)}</td>
-          <td style="padding:8px;">${esc(p.hops)}</td>
-          <td style="padding:8px;">${Number(p.risk_score ?? 0).toFixed(1)}</td>
-          <td style="padding:8px;">${esc((p.nodes || []).join(" -> "))}</td>
-          <td style="padding:8px;">${esc((p.edges || []).join(" -> "))}</td>
-        </tr>
-      `).join("");
-      statusEl.textContent = "OK";
-    } catch (err) {
-      statusEl.textContent = "Error: " + err.message;
+      const files = data.snapshots || [];
+      [fileSelect, diffBefore, diffAfter].forEach(sel => {
+        const prev = sel.value;
+        sel.innerHTML = files.map(f => `<option value="${escHtml(f)}">${escHtml(f)}</option>`).join("");
+        if (prev && files.includes(prev)) sel.value = prev;
+      });
+      if (files.length >= 2 && !diffBefore.dataset.init) {
+        diffBefore.value = files[1];
+        diffAfter.value = files[0];
+        diffBefore.dataset.init = "1";
+      }
+    } catch (e) {
+      statusEl.textContent = "Ошибка загрузки списка снимков: " + e;
     }
   }
 
-  document.getElementById("btn-graph-ingest").addEventListener("click", async () => {
-    statusEl.textContent = "Ingesting...";
+  async function loadAllGraphData() {
+    statusEl.textContent = "Загрузка данных из Neo4j...";
     try {
-      const res = await fetch("/api/graph/ingest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: fileInput.value.trim() }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.detail || ("HTTP " + res.status));
-      statusEl.textContent = `Loaded ${body.nodes_loaded}N / ${body.edges_loaded}E`;
-      await loadPaths();
-    } catch (err) {
-      statusEl.textContent = "Ingest error: " + err.message;
+      const [mRes, pRes, cRes] = await Promise.all([
+        fetch("/api/graph/metrics"),
+        fetch("/api/graph/paths?max_hops=6&limit=25"),
+        fetch("/api/graph/chokepoints?max_hops=6&limit=10"),
+      ]);
+      const m = await mRes.json();
+      const p = await pRes.json();
+      const c = await cRes.json();
+
+      const scoreEl = document.getElementById("kpi-sec-score");
+      scoreEl.textContent = `${m.security_score} / 100`;
+      scoreEl.style.color = m.security_score >= 80 ? "#22c55e" : (m.security_score >= 50 ? "#f59e0b" : "#ef4444");
+      document.getElementById("kpi-nodes").textContent = `${m.total_nodes} / ${m.tier_zero_nodes}`;
+      document.getElementById("kpi-edges").textContent = m.total_edges;
+      document.getElementById("kpi-paths").textContent = m.attack_paths_to_tier_zero;
+
+      const pBody = document.getElementById("graph-paths-body");
+      if (!p.paths || p.paths.length === 0) {
+        pBody.innerHTML = `<tr><td colspan="6" style="padding:8px;color:#94a3b8;">Путей эскалации к Tier Zero не найдено.</td></tr>`;
+      } else {
+        pBody.innerHTML = p.paths.map(pt => `
+          <tr style="border-bottom:1px solid #1e293b;">
+            <td style="padding:6px;"><b>${escHtml(pt.source)}</b> &rarr; ${escHtml(pt.target)}</td>
+            <td style="padding:6px;">${escHtml((pt.nodes || []).join(" -> "))}</td>
+            <td style="padding:6px;color:#38bdf8;">${escHtml((pt.edges || []).join(", "))}</td>
+            <td style="padding:6px;color:#fbbf24;">${escHtml((pt.mitre_techniques || []).join(", ") || "-")}</td>
+            <td style="padding:6px;">${pt.hops}</td>
+            <td style="padding:6px;font-weight:700;color:#f87171;">${pt.risk_score}</td>
+          </tr>`).join("");
+      }
+
+      const cBody = document.getElementById("graph-choke-body");
+      if (!c.chokepoints || c.chokepoints.length === 0) {
+        cBody.innerHTML = `<tr><td colspan="5" style="padding:8px;color:#94a3b8;">Узких горлышек к Tier Zero не обнаружено.</td></tr>`;
+      } else {
+        cBody.innerHTML = c.chokepoints.map(cp => `
+          <tr style="border-bottom:1px solid #1e293b;">
+            <td style="padding:6px;">${escHtml(cp.from_node)} &rarr; ${escHtml(cp.to_node)}</td>
+            <td style="padding:6px;color:#f87171;font-weight:600;">${escHtml(cp.relation)}</td>
+            <td style="padding:6px;color:#fbbf24;">${escHtml(cp.mitre_id)}</td>
+            <td style="padding:6px;font-weight:700;">${cp.paths_through}</td>
+            <td style="padding:6px;font-family:monospace;font-size:12px;">${escHtml(cp.remediation)}</td>
+          </tr>`).join("");
+      }
+      statusEl.textContent = "Синхронизировано с Neo4j";
+    } catch (e) {
+      statusEl.textContent = "Ошибка Neo4j API: " + e;
     }
+  }
+
+  document.getElementById("graph-ingest-btn").addEventListener("click", async () => {
+    const fn = fileSelect.value;
+    if (!fn) return;
+    statusEl.textContent = `Загрузка ${fn}...`;
+    const res = await fetch("/api/graph/ingest", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({filename: fn, clear_existing: true}),
+    });
+    const d = await res.json();
+    statusEl.textContent = res.ok ? `Загружено: ${d.nodes_loaded} узлов, ${d.edges_loaded} рёбер` : (d.detail || "Ошибка");
+    await loadAllGraphData();
   });
 
-  document.getElementById("btn-graph-refresh").addEventListener("click", loadPaths);
-  loadPaths();
+  document.getElementById("graph-refresh-btn").addEventListener("click", async () => {
+    await loadSnapshots();
+    await loadAllGraphData();
+  });
+
+  document.getElementById("diff-run-btn").addEventListener("click", async () => {
+    const b = diffBefore.value, a = diffAfter.value;
+    if (!b || !a) return;
+    const res = await fetch(`/api/graph/diff?before=${encodeURIComponent(b)}&after=${encodeURIComponent(a)}`);
+    const d = await res.json();
+    diffOut.style.display = "block";
+    const sign = d.security_score_delta >= 0 ? "+" : "";
+    const color = d.security_score_delta >= 0 ? "#22c55e" : "#ef4444";
+    diffOut.innerHTML = `
+      <div><b>Индекс защищённости:</b> ${d.security_score_before} &rarr; ${d.security_score_after} (<span style="color:${color};font-weight:700;">${sign}${d.security_score_delta}</span>)</div>
+      <div><b>Путей к Tier Zero:</b> ${d.paths_before} &rarr; ${d.paths_after} | <b>Устранено:</b> ${d.paths_remediated_count} | <b>Новых:</b> ${d.paths_introduced_count}</div>
+      ${d.remediated_paths && d.remediated_paths.length ? `<div style="margin-top:6px;color:#86efac;"><b>Закрытые пути:</b><br>${d.remediated_paths.map(p => "• " + escHtml(p.nodes.join(" -> ")) + " (" + escHtml(p.edges.join(", ")) + ")").join("<br>")}</div>` : ""}
+    `;
+  });
+
+  loadSnapshots().then(loadAllGraphData);
 })();
 </script>
 

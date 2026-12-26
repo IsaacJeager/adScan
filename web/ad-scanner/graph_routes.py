@@ -3,7 +3,10 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Dict, List
 
+import html
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from graph.ingest import load_graph_export
@@ -348,3 +351,124 @@ def diff_snapshots(before: str, after: str, max_hops: int = 6) -> dict:
             if after_cnt != before_cnt
         },
     }
+
+
+@router.get("/report", response_class=HTMLResponse)
+def export_html_report(max_hops: int = 6) -> str:
+    """Генерирует оформленный HTML-отчёт (готов к печати в PDF) по графу и последнему аудиту."""
+    import database
+
+    metrics = get_graph_metrics(max_hops=max_hops)
+    paths_data = get_attack_paths(max_hops=max_hops, limit=25)
+    choke_data = get_chokepoints(max_hops=max_hops, limit=10)
+    latest = database.get_latest_scan() or {}
+    findings = [f for f in latest.get("findings", []) if f.get("status") == "vulnerable"]
+
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    domain = html.escape(str(latest.get("target_domain") or "diplom.local"))
+    dc = html.escape(str(latest.get("target_dc") or "N/A"))
+    score = metrics["security_score"]
+    score_color = "#16a34a" if score >= 80 else ("#d97706" if score >= 50 else "#dc2626")
+
+    def _row_findings():
+        if not findings:
+            return "<tr><td colspan='4'>Критических уязвимостей не обнаружено.</td></tr>"
+        rows = []
+        for f in findings:
+            sev = html.escape(str(f.get("severity", "")).upper())
+            rows.append(
+                f"<tr>"
+                f"<td><b>{sev}</b></td>"
+                f"<td>{html.escape(str(f.get('username', '')))}</td>"
+                f"<td><b>{html.escape(str(f.get('vulnerability', '')))}</b><br><small>{html.escape(str(f.get('description', '')))}</small></td>"
+                f"<td><code>{html.escape(str(f.get('remediation', '')))}</code></td>"
+                f"</tr>"
+            )
+        return "".join(rows)
+
+    def _row_paths():
+        if not paths_data["paths"]:
+            return "<tr><td colspan='5'>Путей эскалации от непривилегированных объектов к Tier Zero не найдено.</td></tr>"
+        rows = []
+        for pt in paths_data["paths"]:
+            chain = html.escape(" -> ".join(pt.get("nodes", [])))
+            edges = html.escape(", ".join(pt.get("edges", [])))
+            mitre = html.escape(", ".join(pt.get("mitre_techniques", [])) or "-")
+            rows.append(
+                f"<tr>"
+                f"<td>{chain}</td>"
+                f"<td>{edges}</td>"
+                f"<td>{mitre}</td>"
+                f"<td>{pt.get('hops', 0)}</td>"
+                f"<td><b>{pt.get('risk_score', 0)}</b></td>"
+                f"</tr>"
+            )
+        return "".join(rows)
+
+    def _row_choke():
+        if not choke_data["chokepoints"]:
+            return "<tr><td colspan='5'>Узких горлышек (Choke Points) к Tier Zero не обнаружено.</td></tr>"
+        rows = []
+        for c in choke_data["chokepoints"]:
+            rows.append(
+                f"<tr>"
+                f"<td>{html.escape(str(c['from_node']))} &rarr; {html.escape(str(c['to_node']))}</td>"
+                f"<td><b>{html.escape(str(c['relation']))}</b></td>"
+                f"<td>{html.escape(str(c['mitre_id']))}</td>"
+                f"<td>{c['paths_through']}</td>"
+                f"<td><code>{html.escape(str(c['remediation']))}</code></td>"
+                f"</tr>"
+            )
+        return "".join(rows)
+
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>adScan Security Audit Report — {domain}</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, sans-serif; color: #0f172a; margin: 32px auto; max-width: 1040px; line-height: 1.45; }}
+  h1, h2 {{ color: #0f172a; border-bottom: 2px solid #e2e8f0; padding-bottom: 6px; }}
+  .meta {{ color: #475569; font-size: 14px; margin-bottom: 20px; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 20px 0; }}
+  .kpi {{ border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; background: #f8fafc; }}
+  .kpi .val {{ font-size: 26px; font-weight: 700; margin-top: 4px; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 14px 0 28px; font-size: 13px; }}
+  th, td {{ border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; vertical-align: top; }}
+  th {{ background: #f1f5f9; }}
+  code {{ background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-size: 12px; word-break: break-word; }}
+  .print-btn {{ float: right; padding: 8px 14px; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; }}
+  @media print {{ .print-btn {{ display: none; }} body {{ margin: 12px; }} }}
+</style>
+</head>
+<body>
+  <button class="print-btn" onclick="window.print()">Печать / Сохранить PDF</button>
+  <h1>Отчёт аудита безопасности Active Directory (adScan)</h1>
+  <div class="meta">Домен: <b>{domain}</b> | Контроллер домена: <b>{dc}</b> | Сформировано: {now_str}</div>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div>Индекс защищённости</div><div class="val" style="color:{score_color}">{score} / 100</div></div>
+    <div class="kpi"><div>Объекты AD / Tier Zero</div><div class="val">{metrics['total_nodes']} / {metrics['tier_zero_nodes']}</div></div>
+    <div class="kpi"><div>Путей к Tier Zero</div><div class="val">{metrics['attack_paths_to_tier_zero']}</div></div>
+    <div class="kpi"><div>Уязвимостей в аудите</div><div class="val">{len(findings)}</div></div>
+  </div>
+
+  <h2>1. Графовые пути эскалации к Tier Zero (Neo4j)</h2>
+  <table>
+    <thead><tr><th>Цепочка узлов</th><th>Векторы (Рёбра)</th><th>MITRE ATT&amp;CK</th><th>Хопы</th><th>Risk Score</th></tr></thead>
+    <tbody>{_row_paths()}</tbody>
+  </table>
+
+  <h2>2. Приоритетные узкие горлышки (Choke Points)</h2>
+  <table>
+    <thead><tr><th>Связь</th><th>Право / Вектор</th><th>MITRE</th><th>Путей через узел</th><th>Рекомендация (Remediation)</th></tr></thead>
+    <tbody>{_row_choke()}</tbody>
+  </table>
+
+  <h2>3. Выявленные уязвимости и мисконфигурации</h2>
+  <table>
+    <thead><tr><th>Уровень</th><th>Объект</th><th>Уязвимость и описание</th><th>Рекомендация по устранению</th></tr></thead>
+    <tbody>{_row_findings()}</tbody>
+  </table>
+</body>
+</html>"""
