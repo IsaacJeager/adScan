@@ -184,7 +184,23 @@ def compute_blast_radius(
             continue
         tz_pct = round(len(reachable_tz) / tz_total * 100.0, 1)
         domain_pct = round(reachable_total / total_non_self * 100.0, 1)
-        impact_score = round(min(10.0, len(reachable_tz) * 2.5 + len(risk_vectors) * 1.5 + domain_pct * 0.05), 2)
+        vector_weight = sum(
+            BASE_EDGE_WEIGHT.get(v, 1.0) * EDGE_EXPLOITABILITY.get(v, 1.0)
+            for v in risk_vectors
+        )
+        is_unauth_entry = src_id.startswith("entrypoint:")
+        entry_mult = 1.4 if is_unauth_entry else 1.0
+        unauth_foothold_bonus = 2.0 if (is_unauth_entry and reachable_total > 0) else 0.0
+        impact_score = round(
+            min(
+                10.0,
+                len(reachable_tz) * 3.0
+                + vector_weight * entry_mult
+                + unauth_foothold_bonus
+                + domain_pct * 0.05,
+            ),
+            2,
+        )
 
         rows.append(
             {
