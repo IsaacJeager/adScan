@@ -705,3 +705,216 @@ def run_advanced_audits(conn, cfg, dc_ip: str, result, Finding):
     _audit_smb_signing_passive(dc_ip, result, Finding)
     _audit_sysvol_cpassword_passive(cfg, dc_ip, result, Finding)
     _audit_acl_edges_from_graph(result, Finding)
+
+
+def _audit_ldaps_availability_passive(cfg, dc_ip: str, result, Finding):
+    """Пассивная проверка доступности защищённого канала LDAPS (TCP 636 / TLS) на DC."""
+    import socket
+    import ssl
+
+    if not dc_ip:
+        return
+
+    ldaps_ok = False
+    ldaps_err = ""
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((dc_ip, 636), timeout=2) as sock:
+            with ctx.wrap_socket(sock, server_hostname=dc_ip) as ssock:
+                cipher = ssock.cipher()
+                ldaps_ok = True
+                cipher_name = cipher[0] if cipher else "TLS"
+    except Exception as exc:
+        ldaps_err = str(exc)
+        cipher_name = ""
+
+    if ldaps_ok:
+        result.add_finding(
+            Finding(
+                username=f"LDAPS@{dc_ip}",
+                display_name=f"Защищённый канал LDAPS ({dc_ip}:636)",
+                status="safe",
+                vulnerability=None,
+                severity="none",
+                description=(
+                    f"Контроллер домена {dc_ip} поддерживает защищённое подключение LDAPS (порт 636, "
+                    f"шифр: {cipher_name}). Evidence: TLS handshake on {dc_ip}:636 succeeded."
+                ),
+                remediation="Поддерживать обязательное использование LDAPS/LDAP Signing и регулярную ротацию сертификата DC.",
+                category="network",
+            )
+        )
+    else:
+        result.add_finding(
+            Finding(
+                username=f"LDAPS@{dc_ip}",
+                display_name=f"Отсутствует LDAPS ({dc_ip}:636)",
+                status="vulnerable",
+                vulnerability="LDAPS Not Available (Plaintext LDAP Exposure / T1557)",
+                severity="medium",
+                description=(
+                    f"Контроллер домена {dc_ip} не принимает TLS-подключения по LDAPS (порт 636 недоступен), "
+                    f"что вынуждает клиентов использовать незашифрованный LDAP (порт 389) и повышает риск "
+                    f"перехвата/NTLM Relay (MITRE ATT&CK T1557). Evidence: TCP/TLS 636 error: {ldaps_err}."
+                ),
+                remediation=(
+                    "Развернуть сертификат контроллера домена (Kerberos Authentication / Domain Controller template) "
+                    "для включения LDAPS (636/tcp) и включить GPO: Domain controller: LDAP server signing requirements = Require signing."
+                ),
+                category="network",
+            )
+        )
+
+
+def _build_dns_axfr_query(domain: str) -> bytes:
+    """Формирует минимальный DNS-запрос типа AXFR (QTYPE=252, QCLASS=IN) по TCP (RFC 1035)."""
+    import struct
+
+    tx_id = 0x4144
+    flags = 0x0000
+    header = struct.pack("!HHHHHH", tx_id, flags, 1, 0, 0, 0)
+    qname = b"".join(
+        bytes([len(label)]) + label.encode("ascii", errors="ignore")
+        for label in domain.strip(".").split(".")
+        if label
+    ) + b"\x00"
+    question = qname + struct.pack("!HH", 252, 1)  # QTYPE=AXFR (252), QCLASS=IN (1)
+    payload = header + question
+    return struct.pack("!H", len(payload)) + payload
+
+
+def _audit_dns_axfr_passive(domain: str, dc_ip: str, result, Finding):
+    """Read-only проверка конфигурации DNS Zone Transfer (AXFR) на TCP 53 (анализ RCODE)."""
+    import socket
+    import struct
+
+    if not dc_ip or not domain or "." not in domain:
+        return
+
+    try:
+        query = _build_dns_axfr_query(domain)
+        with socket.create_connection((dc_ip, 53), timeout=2) as sock:
+            sock.settimeout(2)
+            sock.sendall(query)
+            len_hdr = sock.recv(2)
+            if len(len_hdr) < 2:
+                return
+            resp_len = struct.unpack("!H", len_hdr)[0]
+            resp = sock.recv(min(resp_len, 512))
+            if len(resp) < 12:
+                return
+            _, resp_flags, _, ancount, _, _ = struct.unpack("!HHHHHH", resp[:12])
+            rcode = resp_flags & 0x000F
+    except Exception:
+        return
+
+    if rcode == 0 and ancount > 0:
+        result.add_finding(
+            Finding(
+                username=f"DNS@{dc_ip}",
+                display_name=f"DNS Zone Transfer ({domain})",
+                status="vulnerable",
+                vulnerability="Unauthorized DNS Zone Transfer (AXFR / T1590.002)",
+                severity="high",
+                description=(
+                    f"DNS-сервер {dc_ip} разрешает неавторизованный перенос зоны (AXFR) для домена {domain}, "
+                    f"раскрывая внутреннюю топологию узлов и сервисов (MITRE ATT&CK T1590.002). "
+                    f"Evidence: TCP/53 AXFR RCODE=0 (NOERROR), ANCOUNT={ancount}."
+                ),
+                remediation=(
+                    "В оснастке DNS Manager -> Properties зоны -> вкладка Zone Transfers "
+                    "ограничить перенос зоны только авторизованным вторичным DNS-серверам или отключить Allow zone transfers."
+                ),
+                category="network",
+            )
+        )
+    else:
+        result.add_finding(
+            Finding(
+                username=f"DNS@{dc_ip}",
+                display_name=f"DNS Zone Transfer ({domain})",
+                status="safe",
+                vulnerability=None,
+                severity="none",
+                description=(
+                    f"Неавторизованный перенос DNS-зоны {domain} на {dc_ip} запрещён. "
+                    f"Evidence: TCP/53 AXFR RCODE={rcode}, ANCOUNT={ancount}."
+                ),
+                remediation="Поддерживать запрет неавторизованного AXFR на всех DNS-серверах домена.",
+                category="network",
+            )
+        )
+
+
+def _audit_exposed_mgmt_surface_passive(discovered_hosts: List[Dict[str, Any]], dc_ip: str, result, Finding):
+    """Пассивный анализ открытой поверхности удалённого управления по данным network_discovery."""
+    checked_ips = set()
+    for host in discovered_hosts or []:
+        ip = host.get("ip")
+        if not ip or ip in checked_ips:
+            continue
+        checked_ips.add(ip)
+        ports = set(host.get("open_ports") or [])
+
+        if 5985 in ports:
+            result.add_finding(
+                Finding(
+                    username=f"WinRM@{ip}",
+                    display_name=f"WinRM HTTP ({ip}:5985)",
+                    status="vulnerable",
+                    vulnerability="Unencrypted WinRM HTTP Exposed (T1021.006)",
+                    severity="medium",
+                    description=(
+                        f"На узле {ip} открыт порт WinRM по HTTP (5985/tcp) из пользовательского сегмента, "
+                        "что расширяет поверхность удалённого управления и бокового перемещения (MITRE ATT&CK T1021.006). "
+                        f"Evidence: open_ports={sorted(ports)}."
+                    ),
+                    remediation="Ограничить доступ к WinRM (5985/5986) сетевыми правилами Windows Firewall только для административных подсетей (PAW/Tier 0) и перевести WinRM на HTTPS (5986).",
+                    category="network",
+                )
+            )
+
+        if ip == dc_ip and 3389 in ports:
+            result.add_finding(
+                Finding(
+                    username=f"RDP@{ip}",
+                    display_name=f"RDP на контроллере домена ({ip}:3389)",
+                    status="vulnerable",
+                    vulnerability="RDP Exposed on Domain Controller (T1021.001)",
+                    severity="medium",
+                    description=(
+                        f"На контроллере домена {ip} доступен порт RDP (3389/tcp) из неавторизованного сегмента сети "
+                        "(MITRE ATT&CK T1021.001). Evidence: DC open_ports contains 3389."
+                    ),
+                    remediation="Ограничить доступ к TCP 3389 на контроллере домена через Windows Firewall только с выделенных административных станций (PAW) и включить NLA.",
+                    category="network",
+                )
+            )
+
+
+def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = ""):
+    """
+    Набор пассивных (read-only) проверок конфигурации AD для режима Blackbox
+    без предварительно выданных учётных данных.
+    """
+    target_domain = domain or getattr(cfg, "domain", "") or getattr(result, "target_domain", "")
+
+    # 1. Пассивная проверка ADCS Web Enrollment (ESC8 HTTP) на DC и хостах с портом 80
+    http_hosts = [dc_ip] if dc_ip else []
+    for h in getattr(result, "discovered_hosts", []) or []:
+        ip = h.get("ip")
+        if ip and ip not in http_hosts and 80 in (h.get("open_ports") or []):
+            http_hosts.append(ip)
+    for host_ip in http_hosts:
+        _audit_adcs_esc8_http(host_ip, result, Finding)
+
+    # 2. Доступность LDAPS (636/tcp)
+    _audit_ldaps_availability_passive(cfg, dc_ip, result, Finding)
+
+    # 3. Конфигурация DNS Zone Transfer (AXFR)
+    _audit_dns_axfr_passive(target_domain, dc_ip, result, Finding)
+
+    # 4. Анализ открытых административных сервисов из discovered_hosts
+    _audit_exposed_mgmt_surface_passive(getattr(result, "discovered_hosts", []) or [], dc_ip, result, Finding)

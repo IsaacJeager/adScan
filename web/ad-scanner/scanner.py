@@ -147,6 +147,120 @@ def _run_smb_signing_audit(result: ScanResult, hosts_to_check: List[str]):
             ))
 
 
+
+def _build_blackbox_graph_payload(
+    cfg: TargetConfig,
+    result: ScanResult,
+    dc_ip: str,
+    dns_hostname: str = "",
+) -> Dict[str, Any]:
+    """Формирует совместимый с attack_graph.v2 граф результатов Blackbox-аудита для Neo4j."""
+    domain = result.target_domain or cfg.domain or "unknown.local"
+    dc_label = dns_hostname or dc_ip or "DomainController"
+    dc_node_id = f"dc:{dc_ip or dc_label}"
+    domain_node_id = f"domain:{domain}"
+    unauth_id = "unauth_net"
+
+    nodes_by_id: Dict[str, Dict[str, Any]] = {
+        unauth_id: {
+            "id": unauth_id,
+            "label": "[Unauthenticated Network]",
+            "kind": "Network",
+            "domain": domain,
+            "isTierZero": False,
+        },
+        dc_node_id: {
+            "id": dc_node_id,
+            "label": dc_label,
+            "kind": "Computer",
+            "domain": domain,
+            "isTierZero": True,
+        },
+        domain_node_id: {
+            "id": domain_node_id,
+            "label": domain,
+            "kind": "Domain",
+            "domain": domain,
+            "isTierZero": True,
+        },
+    }
+    edges: List[Dict[str, Any]] = []
+    seen_edges = set()
+
+    def _add_edge(src_id: str, dst_id: str, relation: str):
+        key = (src_id, dst_id, relation)
+        if key not in seen_edges:
+            seen_edges.add(key)
+            edges.append({"from": src_id, "to": dst_id, "relation": relation})
+
+    for h in result.discovered_hosts or []:
+        ip = h.get("ip")
+        if not ip or ip == dc_ip:
+            continue
+        hid = f"host:{ip}"
+        nodes_by_id.setdefault(
+            hid,
+            {
+                "id": hid,
+                "label": h.get("hostname") or ip,
+                "kind": "Computer",
+                "domain": domain,
+                "isTierZero": False,
+            },
+        )
+
+    for f in result.findings:
+        if f.status != "vulnerable":
+            continue
+        vuln = (f.vulnerability or "").lower()
+        uname = f.username or ""
+
+        if "anonymous ldap" in vuln:
+            _add_edge(unauth_id, domain_node_id, "ANONYMOUS_LDAP_READ")
+        elif "smb signing" in vuln:
+            host_ip = uname.split("@", 1)[1] if "@" in uname else dc_ip
+            target_id = dc_node_id if host_ip == dc_ip else f"host:{host_ip}"
+            if target_id not in nodes_by_id:
+                nodes_by_id[target_id] = {
+                    "id": target_id,
+                    "label": host_ip,
+                    "kind": "Computer",
+                    "domain": domain,
+                    "isTierZero": host_ip == dc_ip,
+                }
+            _add_edge(unauth_id, target_id, "SMB_SIGNING_DISABLED")
+        elif "esc8" in vuln:
+            _add_edge(unauth_id, dc_node_id, "ADCS_ESC8_HTTP")
+            _add_edge(dc_node_id, domain_node_id, "ADCS_ESCALATES_TO_DOMAIN")
+        elif "ldaps" in vuln:
+            _add_edge(unauth_id, dc_node_id, "LDAPS_UNAVAILABLE")
+        elif "axfr" in vuln or "zone transfer" in vuln:
+            _add_edge(unauth_id, domain_node_id, "DNS_AXFR_ALLOWED")
+        elif "winrm" in vuln or "rdp" in vuln:
+            host_ip = uname.split("@", 1)[1] if "@" in uname else dc_ip
+            target_id = dc_node_id if host_ip == dc_ip else f"host:{host_ip}"
+            if target_id not in nodes_by_id:
+                nodes_by_id[target_id] = {
+                    "id": target_id,
+                    "label": host_ip,
+                    "kind": "Computer",
+                    "domain": domain,
+                    "isTierZero": host_ip == dc_ip,
+                }
+            rel = "EXPOSED_WINRM_HTTP" if "winrm" in vuln else "EXPOSED_RDP_DC"
+            _add_edge(unauth_id, target_id, rel)
+
+    return {
+        "schema_version": "2.0",
+        "domain": domain,
+        "dc_ip": dc_ip,
+        "dc_fqdn": dc_label,
+        "scan_mode": "unauthenticated",
+        "nodes": list(nodes_by_id.values()),
+        "edges": edges,
+    }
+
+
 def _run_unauthenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str) -> ScanResult:
     """
     Выполняет неаутентифицированный аудит (Blackbox / внешняя разведка Active Directory без учётных данных).
@@ -269,6 +383,23 @@ def _run_unauthenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str)
         if not hosts_to_check and dc_ip:
             hosts_to_check = [dc_ip]
         _run_smb_signing_audit(result, hosts_to_check)
+
+    # 4. Расширенные пассивные проверки конфигурации (ADCS ESC8 HTTP, LDAPS, DNS AXFR, Management Surface)
+    try:
+        from advanced_audits import run_blackbox_passive_audits
+
+        run_blackbox_passive_audits(
+            cfg,
+            dc_ip,
+            result,
+            Finding,
+            domain=result.target_domain or cfg.domain,
+        )
+    except Exception as exc:
+        log.warning("Ошибка расширенных пассивных проверок Blackbox: %s", exc)
+
+    # 5. Формирование графа Blackbox для автозагрузки в Neo4j
+    result.graph_payload = _build_blackbox_graph_payload(cfg, result, dc_ip, dns_hostname=dns_hostname)
 
     return result
 
