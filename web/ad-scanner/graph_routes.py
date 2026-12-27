@@ -1009,6 +1009,66 @@ def get_optimal_remediation_plan(max_hops: int = 6, max_steps: int = 10) -> dict
     return plan
 
 
+def _resolve_a_record_via_dns(fqdn: str, dns_ip: str, timeout: float = 1.5) -> str:
+    """Прямой UDP DNS A-запрос (RFC 1035) к контроллеру домена (порт 53) без зависимости от /etc/resolv.conf."""
+    import socket
+    import struct
+
+    if not fqdn or not dns_ip:
+        return ""
+    labels = [part for part in fqdn.strip(".").split(".") if part]
+    if not labels:
+        return ""
+    header = struct.pack("!HHHHHH", 0x4144, 0x0100, 1, 0, 0, 0)
+    qname = b"".join(bytes([len(lbl)]) + lbl.encode("ascii", errors="ignore") for lbl in labels) + b"\x00"
+    query = header + qname + struct.pack("!HH", 1, 1)  # QTYPE=A, QCLASS=IN
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(query, (dns_ip, 53))
+            resp, _ = sock.recvfrom(512)
+    except Exception:
+        return ""
+
+    if len(resp) < 12:
+        return ""
+    ancount = struct.unpack("!H", resp[6:8])[0]
+    if ancount == 0:
+        return ""
+
+    # Пропускаем секцию вопроса
+    pos = 12
+    while pos < len(resp) and resp[pos] != 0:
+        if (resp[pos] & 0xC0) == 0xC0:
+            pos += 2
+            break
+        pos += resp[pos] + 1
+    else:
+        pos += 1
+    pos += 4  # QTYPE + QCLASS
+
+    for _ in range(ancount):
+        if pos >= len(resp):
+            break
+        if (resp[pos] & 0xC0) == 0xC0:
+            pos += 2
+        else:
+            while pos < len(resp) and resp[pos] != 0:
+                pos += resp[pos] + 1
+            pos += 1
+        if pos + 10 > len(resp):
+            break
+        rtype, _, _, rdlen = struct.unpack("!HHIH", resp[pos:pos + 10])
+        pos += 10
+        if pos + rdlen > len(resp):
+            break
+        if rtype == 1 and rdlen == 4:
+            return socket.inet_ntoa(resp[pos:pos + 4])
+        pos += rdlen
+    return ""
+
+
 def _enrich_inventory_hosts_with_ip(hosts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Добавляет IPv4-адрес к хостам инвентаря из discovered_hosts последнего скана или DNS."""
     import socket
@@ -1036,6 +1096,8 @@ def _enrich_inventory_hosts_with_ip(hosts: List[Dict[str, Any]]) -> List[Dict[st
             resolved = ip_by_name.get(low) or ip_by_name.get(short) or ""
             if not resolved and dc_ip and "controller" in str(item.get("role", "")).lower():
                 resolved = dc_ip
+            if not resolved and fqdn and dc_ip:
+                resolved = _resolve_a_record_via_dns(fqdn, dc_ip)
             if not resolved and fqdn:
                 try:
                     resolved = socket.gethostbyname(fqdn)
