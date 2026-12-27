@@ -67,9 +67,10 @@
       } else if (kind === "ADCS") {
         updates.push({
           id: n.id,
-          shape: "box",
+          shape: "square",
+          size: 14,
           borderWidth: 2,
-          font: { color: "#ffffff", size: 12, face: "monospace" },
+          font: { color: "#f9a8d4", size: 11 },
           color: {
             background: "#db2777",
             border: "#f9a8d4",
