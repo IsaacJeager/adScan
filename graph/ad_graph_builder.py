@@ -559,43 +559,21 @@ def build_ad_graph_from_ldap(
     except Exception:
         pass
 
-    # 5. Графовый ADCS (CAN_ENROLL_ESC1 -> Domain)
+    # 5. Графовый ADCS (ESC1, ESC2, ESC3, ESC4, ESC9, ESC15 -> Domain)
     if domain_node_id:
         try:
-            adcs_base = f"CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration,{search_base}"
-            if conn.search(
-                search_base=adcs_base,
-                search_filter="(objectClass=pKICertificateTemplate)",
-                search_scope=SUBTREE,
-                attributes=[
-                    "cn",
-                    "msPKI-Certificate-Name-Flag",
-                    "msPKI-Enrollment-Flag",
-                    "msPKI-RA-Signature",
-                    "pKIExtendedKeyUsage",
-                    "nTSecurityDescriptor",
-                ],
-                controls=SD_FLAGS_CONTROL,
-            ):
-                for entry in conn.entries:
-                    raw = entry.entry_raw_attributes
-                    attrs = entry.entry_attributes_as_dict
-                    name_flag = _first_int(attrs, "msPKI-Certificate-Name-Flag", 0)
-                    enroll_flag = _first_int(attrs, "msPKI-Enrollment-Flag", 0)
-                    ra_sig = _first_int(attrs, "msPKI-RA-Signature", 0)
-                    ekus = set(_as_list(attrs, "pKIExtendedKeyUsage"))
-                    if (
-                        (name_flag & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
-                        and ((not ekus) or bool(ekus & AUTH_EKUS))
-                        and not (enroll_flag & CT_FLAG_PEND_ALL_REQUESTS)
-                        and ra_sig == 0
-                    ):
-                        sd_list = raw.get("nTSecurityDescriptor") or []
-                        if sd_list:
-                            for sid in _parse_adcs_enrollees(sd_list[0]):
-                                src_id = resolve_principal(sid)
-                                if src_id:
-                                    add_edge(src_id, domain_node_id, "CAN_ENROLL_ESC1")
+            from graph.adcs_assessor import assess_adcs_templates, save_adcs_assessment
+
+            adcs_assessment = assess_adcs_templates(conn, search_base)
+            save_adcs_assessment(adcs_assessment)
+            for finding in adcs_assessment.get("findings", []):
+                if not finding.get("vulnerable"):
+                    continue
+                edge_rel = finding.get("edge_relation") or "CAN_ENROLL_ESC1"
+                for sid in finding.get("principals_sids", []):
+                    src_id = resolve_principal(sid)
+                    if src_id:
+                        add_edge(src_id, domain_node_id, edge_rel)
         except Exception:
             pass
 

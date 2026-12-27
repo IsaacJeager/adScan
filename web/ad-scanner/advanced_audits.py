@@ -501,74 +501,54 @@ def _audit_sensitive_groups(conn, search_base: str, result, Finding):
 
 
 def _audit_adcs_templates(conn, search_base: str, result, Finding):
-    """Пассивный read-only аудит шаблонов сертификатов ADCS (ESC1 / ESC2)."""
-    config_base = f"CN=Certificate Templates,CN=Public Key Services,CN=Services,CN=Configuration,{search_base}"
+    """Пассивный read-only аудит шаблонов сертификатов AD CS (ESC1, ESC2, ESC3, ESC4, ESC9, ESC15)."""
+    from graph.adcs_assessor import assess_adcs_templates, save_adcs_assessment
+
     try:
-        ok = conn.search(
-            search_base=config_base,
-            search_filter="(objectClass=pKICertificateTemplate)",
-            search_scope=SUBTREE,
-            attributes=[
-                "cn",
-                "displayName",
-                "msPKI-Certificate-Name-Flag",
-                "msPKI-Enrollment-Flag",
-                "msPKI-RA-Signature",
-                "pKIExtendedKeyUsage",
-            ],
-        )
-        if not ok or not conn.entries:
-            return
+        assessment = assess_adcs_templates(conn, search_base)
+        save_adcs_assessment(assessment)
 
-        vulnerable_templates = 0
-        for entry in conn.entries:
-            attrs = entry.entry_attributes_as_dict
-            cn = str(_first_val(attrs, "cn", "unknown"))
-            name_flag = int(_first_val(attrs, "msPKI-Certificate-Name-Flag", 0) or 0)
-            enroll_flag = int(_first_val(attrs, "msPKI-Enrollment-Flag", 0) or 0)
-            ra_sig = int(_first_val(attrs, "msPKI-RA-Signature", 0) or 0)
-            ekus = set(_as_list(attrs, "pKIExtendedKeyUsage"))
+        summary = assessment.get("summary", {})
+        findings = assessment.get("findings", [])
 
-            enrollee_supplies_subject = bool(name_flag & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
-            manager_approval = bool(enroll_flag & CT_FLAG_PEND_ALL_REQUESTS)
-            allows_auth = (not ekus) or bool(ekus & AUTH_EKUS)
-
-            if enrollee_supplies_subject and allows_auth and not manager_approval and ra_sig == 0:
-                vulnerable_templates += 1
-                result.add_finding(
-                    Finding(
-                        username=f"ADCS:{cn}",
-                        display_name=f"ADCS Template '{cn}'",
-                        status="vulnerable",
-                        vulnerability="ADCS Misconfigured Template (ESC1 Risk / T1649)",
-                        severity="critical",
-                        description=(
-                            f"Шаблон сертификата '{cn}' разрешает заявителю указывать произвольный SAN "
-                            "(ENROLLEE_SUPPLIES_SUBJECT) для клиентской аутентификации без одобрения менеджера CA."
-                        ),
-                        remediation=(
-                            f"В оснастке certtmpl.msc для шаблона '{cn}' отключить 'Supply in the request' "
-                            "или включить 'CA certificate manager approval' и ограничить права Enroll."
-                        ),
-                        category="policy",
-                    )
+        for f in findings:
+            tpl = f["template_name"]
+            check_id = f["check_id"]
+            sev = str(f.get("severity", "HIGH")).lower()
+            cas = ", ".join(f.get("evidence", {}).get("published_cas") or ["AD CS"])
+            result.add_finding(
+                Finding(
+                    username=f"ADCS:{tpl}",
+                    display_name=f"ADCS Template '{tpl}' ({cas})",
+                    status="vulnerable",
+                    vulnerability=f"{check_id}: ADCS Misconfigured Template (T1649)",
+                    severity=sev,
+                    description=" ".join(f.get("findings", [])),
+                    remediation=" ".join(f.get("recommendations", [])),
+                    category="policy",
                 )
+            )
 
-        if vulnerable_templates == 0:
+        if not findings and summary.get("total_templates", 0) > 0:
+            checked_pub = summary.get("published_templates", 0)
             result.add_finding(
                 Finding(
                     username="ADCS",
-                    display_name=f"ADCS Templates ({len(conn.entries)} проверено)",
+                    display_name=f"ADCS Templates ({checked_pub} опубликовано)",
                     status="safe",
                     vulnerability=None,
                     severity="none",
-                    description=f"Проверено {len(conn.entries)} шаблонов ADCS: критичных конфигураций ESC1 не выявлено.",
-                    remediation="Поддерживать контроль прав Enroll на шаблонах сертификатов.",
+                    description=(
+                        f"Проверено {checked_pub} опубликованных шаблонов AD CS "
+                        "(ESC1, ESC2, ESC3, ESC4, ESC9, ESC15): уязвимых конфигураций не выявлено."
+                    ),
+                    remediation="Поддерживать контроль прав Enroll и настроек Subject Name / EKU на шаблонах.",
                     category="policy",
                 )
             )
     except Exception as exc:
         log.debug("ADCS audit skipped: %s", exc)
+
 
 
 def _audit_adcs_esc8_http(dc_ip: str, result, Finding):
@@ -687,7 +667,7 @@ def _audit_sysvol_cpassword_passive(cfg, dc_ip: str, result, Finding):
         Path("/mnt/sysvol") / cfg.domain / "Policies",
         Path("/var/lib/adscan/sysvol") / cfg.domain / "Policies",
     ]
-    pat = re.compile(r"cpassword\s*=\s*["'][^"']+["']", re.IGNORECASE)
+    pat = re.compile(r'''cpassword\s*=\s*["'][^"']+["']''', re.IGNORECASE)
     for base in sysvol_candidates:
         if not base.exists():
             continue

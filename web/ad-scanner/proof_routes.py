@@ -211,6 +211,26 @@ def _run_proof_job(req: ProofRunRequest) -> None:
         )
 
 
+def _load_adcs_assessment() -> dict[str, Any] | None:
+    adcs_path = PROOF_DIR / "adcs_assessment.json"
+    if not adcs_path.exists():
+        return None
+    try:
+        data = json.loads(adcs_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+@router.get("/adcs")
+def get_adcs_assessment() -> dict[str, Any]:
+    """Возвращает результаты read-only аудита шаблонов сертификатов AD CS."""
+    return {
+        "proof_dir": str(PROOF_DIR),
+        "assessment": _load_adcs_assessment(),
+    }
+
+
 @router.get("/status")
 def get_proof_status() -> dict[str, Any]:
     """Возвращает состояние фоновой задачи и классифицированный proof_summary.json."""
@@ -218,6 +238,7 @@ def get_proof_status() -> dict[str, Any]:
         "proof_dir": str(PROOF_DIR),
         "job": _get_job_snapshot(),
         "summary": _load_summary(),
+        "adcs_assessment": _load_adcs_assessment(),
     }
 
 
