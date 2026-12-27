@@ -566,6 +566,115 @@ def export_html_report(max_hops: int = 6) -> str:
             + "</tbody></table>"
         )
 
+    def _section_adcs():
+        import json as _json
+
+        adcs_path = Path(__file__).resolve().parents[2] / "artifacts" / "lab_proof" / "adcs_assessment.json"
+        assessment = None
+        if adcs_path.exists():
+            try:
+                raw_adcs = _json.loads(adcs_path.read_text(encoding="utf-8"))
+                if isinstance(raw_adcs, dict):
+                    assessment = raw_adcs
+            except Exception:
+                assessment = None
+
+        if not assessment or not isinstance(assessment.get("templates"), list):
+            return (
+                "<h2>5. Аудит шаблонов сертификатов AD CS (Read-Only · ESC1/2/3/4/9/15)</h2>"
+                "<p style='color:#64748b;font-size:13px;'>Данные read-only аудита AD CS пока не собраны. "
+                "Выполните сканирование домена для генерации отчёта по шаблонам сертификатов.</p>"
+            )
+
+        s = assessment.get("summary") or {}
+        cas_names = ", ".join(c.get("name", "") for c in (assessment.get("cas") or []) if c.get("name")) or "—"
+        summary_html = (
+            f"<p style='font-size:13px;color:#334155;'>"
+            f"Центры сертификации (CA): <b>{html.escape(cas_names)}</b> | "
+            f"Всего шаблонов: <b>{s.get('total_templates', 0)}</b> | "
+            f"Опубликовано: <b>{s.get('published_templates', 0)}</b> | "
+            f"Уязвимых: <b style='color:{'#dc2626' if s.get('vulnerable_templates', 0) else '#16a34a'};'>{s.get('vulnerable_templates', 0)}</b> | "
+            f"Безопасных опубликованных: <b style='color:#16a34a;'>{s.get('safe_published_templates', 0)}</b> "
+            f"<span style='color:#64748b;'>(Read-Only оценка конфигураций без эксплуатации)</span>"
+            f"</p>"
+        )
+
+        findings_adcs = assessment.get("findings") or []
+        if findings_adcs:
+            vuln_rows = []
+            for f in findings_adcs:
+                sev = str(f.get("severity") or "HIGH").upper()
+                sev_col = "#dc2626" if sev == "CRITICAL" else "#d97706"
+                ev = f.get("evidence") or {}
+                cas_str = ", ".join(ev.get("published_cas") or []) or "Не опубликован"
+                enrollees = ", ".join(ev.get("low_priv_enrollees") or []) or "—"
+                ekus = ", ".join(ev.get("eku_names") or []) or "Any / Empty"
+                reasons = "<br>".join(f"• {html.escape(str(r))}" for r in (f.get("findings") or []))
+                recs = "<br>".join(f"• {html.escape(str(r))}" for r in (f.get("recommendations") or []))
+                ev_brief = (
+                    f"<div style='margin-top:5px;font-size:11px;color:#475569;'>"
+                    f"<b>Evidence:</b> SAN={ev.get('enrollee_supplies_subject')}, "
+                    f"ManagerApproval={ev.get('manager_approval_required')}, "
+                    f"RA={ev.get('msPKI-RA-Signature', 0)}, "
+                    f"EKU=<code>{html.escape(ekus)}</code>, "
+                    f"Enroll=<code>{html.escape(enrollees)}</code>"
+                    f"</div>"
+                )
+                vuln_rows.append(
+                    f"<tr>"
+                    f"<td><b>{html.escape(str(f.get('template_name', '')))}</b><br>"
+                    f"<span style='font-size:11px;color:#64748b;'>CA: {html.escape(cas_str)}</span></td>"
+                    f"<td><b style='color:{sev_col};'>{html.escape(str(f.get('check_id', '')))} ({html.escape(sev)})</b><br>"
+                    f"<span style='font-size:11px;color:#64748b;'>Потенциальная мисконфигурация</span></td>"
+                    f"<td>{reasons}{ev_brief}</td>"
+                    f"<td>{recs}</td>"
+                    f"</tr>"
+                )
+            vuln_html = (
+                "<h3 style='margin:12px 0 6px;font-size:15px;color:#991b1b;'>5.1. Выявленные уязвимые шаблоны AD CS</h3>"
+                "<table><thead><tr>"
+                "<th>Шаблон / CA</th><th>Проверка / Критичность</th><th>Причины и Evidence</th><th>Рекомендация</th>"
+                "</tr></thead><tbody>" + "".join(vuln_rows) + "</tbody></table>"
+            )
+        else:
+            vuln_html = (
+                "<p style='color:#16a34a;font-size:13px;'>Уязвимых конфигураций шаблонов AD CS "
+                "(ESC1, ESC2, ESC3, ESC4, ESC9, ESC15) не выявлено.</p>"
+            )
+
+        safe_tpls = [t for t in assessment["templates"] if t.get("published") and not t.get("vulnerable")]
+        if safe_tpls:
+            safe_rows = []
+            for t in safe_tpls:
+                a = t.get("attributes") or {}
+                san_txt = "Enrollee supplies" if a.get("enrollee_supplies_subject") else "AD-controlled"
+                eku_txt = ", ".join((a.get("eku_names") or [])[:3]) or "None"
+                cas_txt = ", ".join(t.get("published_cas") or []) or "—"
+                safe_rows.append(
+                    f"<tr>"
+                    f"<td><b>{html.escape(str(t.get('template_name', '')))}</b></td>"
+                    f"<td>{html.escape(cas_txt)}</td>"
+                    f"<td>{html.escape(san_txt)}</td>"
+                    f"<td>{html.escape(eku_txt)}</td>"
+                    f"<td><b style='color:#16a34a;'>SAFE</b></td>"
+                    f"</tr>"
+                )
+            safe_html = (
+                f"<h3 style='margin:12px 0 6px;font-size:15px;color:#166534;'>5.2. Безопасные опубликованные шаблоны ({len(safe_tpls)})</h3>"
+                "<table><thead><tr>"
+                "<th>Шаблон</th><th>CA</th><th>Subject Name (SAN)</th><th>EKU</th><th>Статус</th>"
+                "</tr></thead><tbody>" + "".join(safe_rows) + "</tbody></table>"
+            )
+        else:
+            safe_html = ""
+
+        return (
+            "<h2>5. Аудит шаблонов сертификатов AD CS (Read-Only · ESC1/2/3/4/9/15)</h2>"
+            + summary_html
+            + vuln_html
+            + safe_html
+        )
+
     def _row_choke():
         if not choke_data["chokepoints"]:
             return "<tr><td colspan='5'>Узких горлышек (Choke Points) к Tier Zero не обнаружено.</td></tr>"
@@ -638,6 +747,8 @@ def export_html_report(max_hops: int = 6) -> str:
     <thead><tr><th>Уровень</th><th>Объект</th><th>Уязвимость и описание</th><th>Рекомендация по устранению</th></tr></thead>
     <tbody>{_row_findings()}</tbody>
   </table>
+
+  {_section_adcs()}
 </body>
 </html>"""
 
