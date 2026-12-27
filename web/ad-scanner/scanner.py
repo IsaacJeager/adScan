@@ -232,6 +232,20 @@ def _build_blackbox_graph_payload(
         elif "esc8" in vuln:
             _add_edge(unauth_id, dc_node_id, "ADCS_ESC8_HTTP")
             _add_edge(dc_node_id, domain_node_id, "ADCS_ESCALATES_TO_DOMAIN")
+        elif "smbv1" in vuln:
+            host_ip = uname.split("@", 1)[1] if "@" in uname else dc_ip
+            target_id = dc_node_id if host_ip == dc_ip else f"host:{host_ip}"
+            if target_id not in nodes_by_id:
+                nodes_by_id[target_id] = {
+                    "id": target_id,
+                    "label": host_ip,
+                    "kind": "Computer",
+                    "domain": domain,
+                    "isTierZero": host_ip == dc_ip,
+                }
+            _add_edge(unauth_id, target_id, "SMBV1_ENABLED")
+        elif "weak ldaps" in vuln:
+            _add_edge(unauth_id, dc_node_id, "WEAK_TLS_LDAPS")
         elif "ldaps" in vuln:
             _add_edge(unauth_id, dc_node_id, "LDAPS_UNAVAILABLE")
         elif "axfr" in vuln or "zone transfer" in vuln:

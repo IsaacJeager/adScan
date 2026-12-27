@@ -774,7 +774,12 @@ def auto_discover_target(target_scope: str, use_mock: bool = False) -> Dict[str,
         "open_ports": verified_dc["open_ports"],
         "services": verified_dc["services"],
         "method": discovery_method,
-        "discovered_hosts": [verified_dc],
+        "discovered_hosts": (
+            [verified_dc]
+            + scan_subnet_for_member_hosts(target_scope, exclude_ips=[verified_dc["ip"]])
+            if "/" in target_scope
+            else [verified_dc]
+        ),
         "message": f"Контроллер домена успешно обнаружен и верифицирован ({verified_dc['ip']}). Параметры LDAP извлечены через RootDSE.",
     }
 
@@ -857,3 +862,99 @@ def check_smb_signing(host: str, port: int = 445, timeout: float = 1.2) -> Dict[
         s.close()
 
     return res
+
+
+def scan_subnet_for_member_hosts(
+    cidr: str,
+    exclude_ips: Optional[List[str]] = None,
+    timeout: float = 0.35,
+    max_workers: int = 32,
+) -> List[Dict[str, Any]]:
+    """
+    Пассивное обнаружение доменных рабочих станций и серверов (не DC) в подсети CIDR
+    по характерным портам Windows (445, 5985, 3389, 80).
+    """
+    import ipaddress
+    from concurrent.futures import ThreadPoolExecutor
+
+    excluded = set(exclude_ips or [])
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return []
+
+    hosts_iter = [str(ip) for ip in net.hosts() if str(ip) not in excluded]
+    # Ограничиваем размер сканирования до /22 (1024 хоста) во избежание зависаний
+    if len(hosts_iter) > 1024:
+        hosts_iter = hosts_iter[:1024]
+
+    probe_ports = [445, 5985, 3389, 80]
+
+    def _probe_host(ip: str) -> Optional[Dict[str, Any]]:
+        open_p = [port for port in probe_ports if check_port(ip, port, timeout=timeout)]
+        if not open_p:
+            return None
+        return {
+            "ip": ip,
+            "hostname": ip,
+            "domain": "",
+            "search_base": "",
+            "is_dc": False,
+            "open_ports": sorted(open_p),
+            "services": [AD_PORTS.get(port, str(port)) for port in sorted(open_p)],
+        }
+
+    found: List[Dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for item in pool.map(_probe_host, hosts_iter):
+            if item:
+                found.append(item)
+    return found
+
+
+def check_smbv1_enabled(host: str, port: int = 445, timeout: float = 1.2) -> Dict[str, Any]:
+    """
+    Безопасная read-only проверка поддержки устаревшего протокола SMBv1 (диалект NT LM 0.12)
+    на порту 445 без какой-либо эксплуатации.
+    """
+    import socket
+
+    # Стандартный SMB1 Negotiate Protocol Request (только диалект NT LM 0.12)
+    dialect = b"\x02NT LM 0.12\x00"
+    smb_hdr = (
+        b"\xffSMB"          # Protocol
+        b"\x72"             # Command: Negotiate Protocol
+        b"\x00\x00\x00\x00" # NT Status
+        b"\x18"             # Flags
+        b"\x01\x28"         # Flags2
+        b"\x00\x00"         # PID High
+        b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Signature
+        b"\x00\x00"         # Reserved
+        b"\x00\x00"         # TID
+        b"\x2f\x4b"         # PID
+        b"\x00\x00"         # UID
+        b"\xc5\x5e"         # MID
+    )
+    body = b"\x00" + len(dialect).to_bytes(2, "little") + dialect
+    payload = smb_hdr + body
+    netbios = b"\x00" + len(payload).to_bytes(3, "big")
+
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            try:
+                sock.sendall(netbios + payload)
+                resp = sock.recv(256)
+            except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
+                # Windows Server 2019/2022 сбрасывает TCP-соединение (RST) на SMB1 Negotiate при отключённом SMBv1
+                return {"reachable": True, "smbv1_enabled": False, "nt_status": "connection-reset"}
+            if len(resp) >= 13 and resp[4:8] == b"\xffSMB" and resp[8] == 0x72:
+                nt_status = int.from_bytes(resp[9:13], "little")
+                return {
+                    "reachable": True,
+                    "smbv1_enabled": nt_status == 0,
+                    "nt_status": hex(nt_status),
+                }
+            return {"reachable": True, "smbv1_enabled": False, "nt_status": "non-smb1"}
+    except Exception as exc:
+        return {"reachable": False, "smbv1_enabled": False, "error": str(exc)}

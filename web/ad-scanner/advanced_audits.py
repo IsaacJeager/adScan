@@ -624,40 +624,30 @@ def _audit_acl_edges_from_graph(result, Finding):
 
 
 def _audit_smb_signing_passive(dc_ip: str, result, Finding):
-    """Пассивная проверка SMB Signing по TCP 445 (без эксплуатации)."""
-    import socket
+    """Пассивная проверка SMB Signing по TCP 445 через единый анализатор network_discovery.check_smb_signing."""
     if not dc_ip:
         return
     try:
-        with socket.create_connection((dc_ip, 445), timeout=2) as s:
-            # SMB2 Negotiate (минимальная проверка доступности порта/сервиса)
-            s.settimeout(2)
-            req = bytes.fromhex(
-                "00000064fe534d42400000000000000000000000"
-                "0000000000000000000000000000000000000000"
-                "2400010002021002000000000000000000000000"
-                "0000000000000000000000000000000000000000"
-            )
-            s.sendall(req)
-            resp = s.recv(256)
-            if len(resp) >= 72 and resp[4:8] == b"\xfeSMB":
-                flags = resp[44]
-                signing_required = bool(flags & 0x02)
-                if not signing_required:
-                    result.add_finding(
-                        Finding(
-                            username=dc_ip,
-                            display_name=f"SMB Signing ({dc_ip}:445)",
-                            status="vulnerable",
-                            vulnerability="SMB Signing Not Required (T1557.001)",
-                            severity="high",
-                            description=f"Хост {dc_ip} отвечает по SMB2 без обязательного SMB Signing (риск NTLM Relay).",
-                            remediation="Включить GPO: Microsoft network server: Digitally sign communications (always) = Enabled.",
-                            category="network",
-                        )
-                    )
+        from network_discovery import check_smb_signing
+        info = check_smb_signing(dc_ip)
     except Exception:
         return
+    if info.get("reachable") and info.get("vulnerable_to_relay"):
+        result.add_finding(
+            Finding(
+                username=f"SMB@{dc_ip}",
+                display_name=f"SMB Signing ({dc_ip}:445)",
+                status="vulnerable",
+                vulnerability="SMB Signing Not Required (T1557.001)",
+                severity="high",
+                description=(
+                    f"Хост {dc_ip} отвечает по SMB2 без обязательного SMB Signing "
+                    f"(signing_enabled={info.get('signing_enabled')}, required=False), риск NTLM Relay (MITRE ATT&CK T1557.001)."
+                ),
+                remediation="Включить GPO: Microsoft network server: Digitally sign communications (always) = Enabled.",
+                category="network",
+            )
+        )
 
 
 def _audit_sysvol_cpassword_passive(cfg, dc_ip: str, result, Finding):
@@ -717,6 +707,9 @@ def _audit_ldaps_availability_passive(cfg, dc_ip: str, result, Finding):
 
     ldaps_ok = False
     ldaps_err = ""
+    tls_version = ""
+    cipher_name = ""
+    cert_days_left: Optional[int] = None
     try:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
@@ -724,28 +717,82 @@ def _audit_ldaps_availability_passive(cfg, dc_ip: str, result, Finding):
         with socket.create_connection((dc_ip, 636), timeout=2) as sock:
             with ctx.wrap_socket(sock, server_hostname=dc_ip) as ssock:
                 cipher = ssock.cipher()
-                ldaps_ok = True
+                tls_version = ssock.version() or ""
                 cipher_name = cipher[0] if cipher else "TLS"
+                der_cert = ssock.getpeercert(binary_form=True)
+                if der_cert:
+                    try:
+                        from cryptography import x509
+                        cert = x509.load_der_x509_certificate(der_cert)
+                        exp = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=timezone.utc)
+                        cert_days_left = (exp - datetime.now(timezone.utc)).days
+                    except Exception:
+                        cert_days_left = None
+                ldaps_ok = True
     except Exception as exc:
         ldaps_err = str(exc)
-        cipher_name = ""
 
     if ldaps_ok:
-        result.add_finding(
-            Finding(
-                username=f"LDAPS@{dc_ip}",
-                display_name=f"Защищённый канал LDAPS ({dc_ip}:636)",
-                status="safe",
-                vulnerability=None,
-                severity="none",
-                description=(
-                    f"Контроллер домена {dc_ip} поддерживает защищённое подключение LDAPS (порт 636, "
-                    f"шифр: {cipher_name}). Evidence: TLS handshake on {dc_ip}:636 succeeded."
-                ),
-                remediation="Поддерживать обязательное использование LDAPS/LDAP Signing и регулярную ротацию сертификата DC.",
-                category="network",
+        weak_tls = tls_version in {"SSLv2", "SSLv3", "TLSv1", "TLSv1.1"}
+        cert_expired = cert_days_left is not None and cert_days_left < 0
+        cert_expiring_soon = cert_days_left is not None and 0 <= cert_days_left <= 30
+
+        if weak_tls or cert_expired:
+            issues = []
+            if weak_tls:
+                issues.append(f"устаревший протокол {tls_version}")
+            if cert_expired:
+                issues.append(f"просроченный сертификат ({cert_days_left} дн.)")
+            result.add_finding(
+                Finding(
+                    username=f"LDAPS@{dc_ip}",
+                    display_name=f"Небезопасная конфигурация LDAPS ({dc_ip}:636)",
+                    status="vulnerable",
+                    vulnerability="Weak LDAPS TLS/Certificate Configuration (T1557)",
+                    severity="high",
+                    description=(
+                        f"На контроллере домена {dc_ip} порт LDAPS (636) открыт, но обнаружены проблемы: "
+                        f"{', '.join(issues)} (MITRE ATT&CK T1557). "
+                        f"Evidence: protocol={tls_version}, cipher={cipher_name}, cert_days_left={cert_days_left}."
+                    ),
+                    remediation="Отключить TLS 1.0/1.1 через Schannel (IISCrypto/GPO), использовать TLS 1.2/1.3 и перевыпустить сертификат контроллера домена.",
+                    category="network",
+                )
             )
-        )
+        elif cert_expiring_soon:
+            result.add_finding(
+                Finding(
+                    username=f"LDAPS@{dc_ip}",
+                    display_name=f"Сертификат LDAPS истекает ({dc_ip}:636)",
+                    status="vulnerable",
+                    vulnerability="LDAPS Certificate Expiring Soon (CIS Baseline)",
+                    severity="medium",
+                    description=(
+                        f"Сертификат LDAPS на {dc_ip} истекает через {cert_days_left} дн. "
+                        f"Evidence: protocol={tls_version}, cipher={cipher_name}, cert_days_left={cert_days_left}."
+                    ),
+                    remediation="Выполнить ротацию/автопродление сертификата контроллера домена в AD CS.",
+                    category="network",
+                )
+            )
+        else:
+            cert_note = f", сертификат действителен ещё {cert_days_left} дн." if cert_days_left is not None else ""
+            result.add_finding(
+                Finding(
+                    username=f"LDAPS@{dc_ip}",
+                    display_name=f"Защищённый канал LDAPS ({dc_ip}:636)",
+                    status="safe",
+                    vulnerability=None,
+                    severity="none",
+                    description=(
+                        f"Контроллер домена {dc_ip} поддерживает защищённое подключение LDAPS (порт 636, "
+                        f"протокол: {tls_version or 'TLS'}, шифр: {cipher_name}{cert_note}). "
+                        f"Evidence: TLS handshake on {dc_ip}:636 succeeded."
+                    ),
+                    remediation="Поддерживать обязательное использование LDAPS/LDAP Signing и регулярную ротацию сертификата DC.",
+                    category="network",
+                )
+            )
     else:
         result.add_finding(
             Finding(
@@ -894,6 +941,51 @@ def _audit_exposed_mgmt_surface_passive(discovered_hosts: List[Dict[str, Any]], 
             )
 
 
+
+
+def _audit_smbv1_passive(hosts: List[str], result, Finding):
+    """Пассивная проверка поддержки устаревшего протокола SMBv1 (CIS / MS Baseline, T1210)."""
+    try:
+        from network_discovery import check_smbv1_enabled
+    except Exception:
+        return
+
+    for ip in hosts:
+        info = check_smbv1_enabled(ip)
+        if not info.get("reachable"):
+            continue
+        if info.get("smbv1_enabled"):
+            result.add_finding(
+                Finding(
+                    username=f"SMBv1@{ip}",
+                    display_name=f"Устаревший протокол SMBv1 ({ip}:445)",
+                    status="vulnerable",
+                    vulnerability="Deprecated SMBv1 Protocol Enabled (T1210)",
+                    severity="high",
+                    description=(
+                        f"Узел {ip} принимает согласование устаревшего протокола SMBv1 (диалект NT LM 0.12), "
+                        "что нарушает рекомендации Microsoft Security Baseline и CIS Benchmark и повышает риск "
+                        f"эксплуатации сетевых служб (MITRE ATT&CK T1210). Evidence: SMB1 Negotiate nt_status={info.get('nt_status')}."
+                    ),
+                    remediation="Отключить SMBv1 через PowerShell: Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force и удалить компонент FS-SMB1.",
+                    category="network",
+                )
+            )
+        else:
+            result.add_finding(
+                Finding(
+                    username=f"SMBv1@{ip}",
+                    display_name=f"Протокол SMBv1 отключён ({ip}:445)",
+                    status="safe",
+                    vulnerability=None,
+                    severity="none",
+                    description=f"На узле {ip} устаревший протокол SMBv1 отключён. Evidence: {info.get('nt_status')}.",
+                    remediation="Поддерживать запрет SMBv1 на всех контроллерах домена и рабочих станциях.",
+                    category="network",
+                )
+            )
+
+
 def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = ""):
     """
     Набор пассивных (read-only) проверок конфигурации AD для режима Blackbox
@@ -918,3 +1010,9 @@ def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = 
 
     # 4. Анализ открытых административных сервисов из discovered_hosts
     _audit_exposed_mgmt_surface_passive(getattr(result, "discovered_hosts", []) or [], dc_ip, result, Finding)
+
+    # 5. Пассивная проверка устаревшего протокола SMBv1 на DC и обнаруженных хостах с портом 445
+    smb_hosts = [h["ip"] for h in (getattr(result, "discovered_hosts", []) or []) if h.get("ip") and 445 in (h.get("open_ports") or [])]
+    if dc_ip and dc_ip not in smb_hosts:
+        smb_hosts.insert(0, dc_ip)
+    _audit_smbv1_passive(smb_hosts, result, Finding)

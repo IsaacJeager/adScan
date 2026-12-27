@@ -26,6 +26,51 @@ MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "mitre_name": "Valid Accounts: Domain Accounts (Password Reuse)",
         "remediation": "Сбросить пароли всех затронутых учёток, внедрить политику уникальных паролей и разделение Tier 0 / Tier 1 / Tier 2.",
     },
+    "EXPOSED_WINRM_HTTP": {
+        "mitre_id": "T1021.006",
+        "mitre_name": "Remote Services: Windows Remote Management (HTTP 5985)",
+        "remediation": "Ограничить доступ к WinRM (5985/5986) через Windows Firewall только для PAW/Tier 0 и перевести WinRM на HTTPS (5986).",
+    },
+    "EXPOSED_RDP_DC": {
+        "mitre_id": "T1021.001",
+        "mitre_name": "Remote Services: Remote Desktop Protocol on DC",
+        "remediation": "Ограничить TCP 3389 на контроллере домена через Windows Firewall только для административных станций (PAW) и включить NLA.",
+    },
+    "SMB_SIGNING_DISABLED": {
+        "mitre_id": "T1557.001",
+        "mitre_name": "Adversary-in-the-Middle: SMB Signing Not Required (NTLM Relay)",
+        "remediation": "Включить GPO: Microsoft network server: Digitally sign communications (always) = Enabled.",
+    },
+    "SMBV1_ENABLED": {
+        "mitre_id": "T1210",
+        "mitre_name": "Exploitation of Remote Services: Deprecated SMBv1 Enabled",
+        "remediation": "Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force и удалить компонент FS-SMB1.",
+    },
+    "ADCS_ESC8_HTTP": {
+        "mitre_id": "T1649",
+        "mitre_name": "Steal or Forge Authentication Certificates (ADCS ESC8 HTTP)",
+        "remediation": "Отключить HTTP Web Enrollment (/certsrv) в IIS или включить обязательный HTTPS + EPA.",
+    },
+    "LDAPS_UNAVAILABLE": {
+        "mitre_id": "T1557",
+        "mitre_name": "Adversary-in-the-Middle: LDAPS Unavailable (Plaintext LDAP)",
+        "remediation": "Развернуть сертификат DC для LDAPS (636/tcp) и включить Require LDAP Signing через GPO.",
+    },
+    "WEAK_TLS_LDAPS": {
+        "mitre_id": "T1557",
+        "mitre_name": "Adversary-in-the-Middle: Weak TLS / Certificate on LDAPS",
+        "remediation": "Отключить TLS 1.0/1.1 через Schannel (GPO), перевести LDAPS на TLS 1.2/1.3 и обновить сертификат DC.",
+    },
+    "DNS_AXFR_ALLOWED": {
+        "mitre_id": "T1590.002",
+        "mitre_name": "Gather Victim Network Information: Unauthorized DNS AXFR",
+        "remediation": "Отключить неавторизованный Zone Transfer в DNS Manager -> Properties зоны -> Zone Transfers.",
+    },
+    "ANONYMOUS_LDAP_READ": {
+        "mitre_id": "T1087.002",
+        "mitre_name": "Account Discovery: Anonymous LDAP Query Allowed",
+        "remediation": "Сбросить седьмой бит dSHeuristics в 0 и удалить право Read для ANONYMOUS LOGON в корне домена.",
+    },
     "CAN_ASREP_ROAST": {
         "mitre_id": "T1558.004",
         "mitre_name": "AS-REP Roasting",
@@ -964,6 +1009,43 @@ def get_optimal_remediation_plan(max_hops: int = 6, max_steps: int = 10) -> dict
     return plan
 
 
+def _enrich_inventory_hosts_with_ip(hosts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Добавляет IPv4-адрес к хостам инвентаря из discovered_hosts последнего скана или DNS."""
+    import socket
+    import database
+
+    latest = database.get_latest_scan() or {}
+    dc_ip = str(latest.get("target_dc") or "")
+    ip_by_name: Dict[str, str] = {}
+    for dh in latest.get("discovered_hosts") or []:
+        ip = str(dh.get("ip") or "").strip()
+        if not ip:
+            continue
+        for key in (dh.get("hostname"), dh.get("dns_hostname"), dh.get("name")):
+            if key:
+                ip_by_name[str(key).strip().lower()] = ip
+                ip_by_name[str(key).strip().lower().split(".")[0]] = ip
+
+    enriched: List[Dict[str, Any]] = []
+    for h in hosts:
+        item = dict(h)
+        if not item.get("ip"):
+            fqdn = str(item.get("dns_hostname") or item.get("hostname") or item.get("name") or "").strip()
+            low = fqdn.lower()
+            short = low.split(".")[0] if low else ""
+            resolved = ip_by_name.get(low) or ip_by_name.get(short) or ""
+            if not resolved and dc_ip and "controller" in str(item.get("role", "")).lower():
+                resolved = dc_ip
+            if not resolved and fqdn:
+                try:
+                    resolved = socket.gethostbyname(fqdn)
+                except Exception:
+                    resolved = ""
+            item["ip"] = resolved or "—"
+        enriched.append(item)
+    return enriched
+
+
 @router.get("/inventory")
 def api_get_inventory() -> dict:
     """Возвращает инвентарь компьютеров AD и метаданные внешнего узла сканирования."""
@@ -971,6 +1053,7 @@ def api_get_inventory() -> dict:
     if not isinstance(data, dict):
         data = {}
     hosts = data.get("hosts") if isinstance(data.get("hosts"), list) else []
+    hosts = _enrich_inventory_hosts_with_ip(hosts)
     return {
         "generated_at": data.get("generated_at", ""),
         "domain": data.get("domain", "diplom.local"),

@@ -1312,6 +1312,7 @@
       <thead>
         <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
           <th style="padding:6px;">Хост (FQDN)</th>
+          <th style="padding:6px;">IP-адрес</th>
           <th style="padding:6px;">Роль</th>
           <th style="padding:6px;">Операционная система</th>
           <th style="padding:6px;">LAPS</th>
@@ -1514,11 +1515,12 @@
       if (invBody) {
         const hosts = (inv && inv.hosts) ? inv.hosts : [];
         if (hosts.length === 0) {
-          invBody.innerHTML = `<tr><td colspan="6" style="padding:8px;color:#94a3b8;">Запустите сканирование, чтобы собрать инвентарь хостов AD.</td></tr>`;
+          invBody.innerHTML = `<tr><td colspan="7" style="padding:8px;color:#94a3b8;">Запустите сканирование, чтобы собрать инвентарь хостов AD.</td></tr>`;
         } else {
           invBody.innerHTML = hosts.map(h => `
             <tr style="border-bottom:1px solid #1e293b;">
               <td style="padding:6px;font-weight:600;">${escHtml(h.hostname)}</td>
+              <td style="padding:6px;font-family:monospace;color:#38bdf8;">${escHtml(h.ip || "—")}</td>
               <td style="padding:6px;color:${h.role === 'Domain Controller' ? '#f87171' : '#38bdf8'};">${escHtml(h.role)}</td>
               <td style="padding:6px;">${escHtml(h.os)} <span style="color:#64748b;font-size:11px;">${escHtml(h.os_version)}</span></td>
               <td style="padding:6px;">${h.role === 'Domain Controller' ? '—' : (h.laps ? '<span style="color:#4ade80;">Да</span>' : '<span style="color:#f59e0b;">Нет</span>')}</td>

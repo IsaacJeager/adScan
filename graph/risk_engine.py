@@ -67,17 +67,38 @@ def _cvss_roundup(val: float) -> float:
     return (math.floor(int_input / 10000) + 1) / 10.0
 
 
+EXPOSURE_BASE_SCORE: Dict[str, float] = {
+    "EXPOSED_WINRM_HTTP": 3.8,
+    "EXPOSED_RDP_DC": 3.8,
+    "LDAPS_UNAVAILABLE": 3.6,
+    "WEAK_TLS_LDAPS": 5.2,
+    "DNS_AXFR_ALLOWED": 5.5,
+    "SMB_SIGNING_DISABLED": 5.8,
+    "SMBV1_ENABLED": 6.2,
+}
+HIGH_EXPOSURE_EDGES = {"WEAK_TLS_LDAPS", "DNS_AXFR_ALLOWED", "SMB_SIGNING_DISABLED", "SMBV1_ENABLED"}
+
+
 def compute_cvss_v31(edges: List[str], source_name: str = "", hops: int = 1) -> Dict[str, Any]:
     """Точный расчёт CVSS v3.1 Base Score (FIRST.org) для пути эскалации к Tier Zero."""
     exploit_edges = [rel for rel in edges if rel != "MEMBER_OF"]
     is_unauth = source_name.startswith("[Unauthenticated") or ("CAN_ASREP_ROAST" in edges)
 
+    is_exposure_only = bool(exploit_edges) and all(rel in EXPOSURE_BASE_SCORE for rel in exploit_edges)
     av = "N"
-    ac = "H" if hops >= 3 else "L"
-    pr = "N" if is_unauth else ("L" if exploit_edges else "H")
-    ui = "N"
-    scope = "C" if exploit_edges else "U"
-    c_m, i_m, a_m = "H", "H", "H"
+    if is_exposure_only:
+        if any(rel in HIGH_EXPOSURE_EDGES for rel in exploit_edges):
+            ac, pr, ui, scope = "H", "N", "N", "U"
+            c_m, i_m, a_m = "H", "H", "N"
+        else:
+            ac, pr, ui, scope = "H", "L", "N", "U"
+            c_m, i_m, a_m = "L", "L", "N"
+    else:
+        ac = "H" if hops >= 3 else "L"
+        pr = "N" if is_unauth else ("L" if exploit_edges else "H")
+        ui = "N"
+        scope = "C" if exploit_edges else "U"
+        c_m, i_m, a_m = "H", "H", "H"
 
     av_w = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}[av]
     ac_w = {"L": 0.77, "H": 0.44}[ac]
@@ -125,7 +146,11 @@ def score_attack_path(edges: List[str], source_name: str = "", hops: Optional[in
     is_unauth = source_name.startswith("[Unauthenticated") or ("CAN_ASREP_ROAST" in edges)
     hop_decay = 0.93 ** max(h - 1, 0)
 
-    if exploit_edges:
+    is_exposure_only = bool(exploit_edges) and all(rel in EXPOSURE_BASE_SCORE for rel in exploit_edges)
+    if is_exposure_only:
+        base_score = max(EXPOSURE_BASE_SCORE[rel] for rel in exploit_edges)
+        entry_mult = 1.0
+    elif exploit_edges:
         max_vec = max(
             BASE_EDGE_WEIGHT.get(rel, 1.0) * EDGE_EXPLOITABILITY.get(rel, 1.0)
             for rel in exploit_edges
@@ -149,7 +174,9 @@ def score_attack_path(edges: List[str], source_name: str = "", hops: Optional[in
         sev = "low"
 
     cvss = compute_cvss_v31(edges, source_name=source_name, hops=h)
-    if exploit_edges:
+    if is_exposure_only:
+        formula = f"{round(base_score, 2)}(exposure) × 0.93^{max(h - 1, 0)} = {weighted}"
+    elif exploit_edges:
         parts = [f"5.5(T0)", f"{round(max_vec, 2)}(vec)"]
         if extra_vec_bonus > 0:
             parts.append(f"{round(extra_vec_bonus, 2)}(multi)")
@@ -410,6 +437,15 @@ EDGE_REMEDIATION_COST: Dict[str, float] = {
     "DCSYNC": 3.0,
     "CAN_RDP": 2.0,
     "MEMBER_OF": 5.0,
+        "ANONYMOUS_LDAP_READ": 1.0,
+    "DNS_AXFR_ALLOWED": 1.0,
+    "SMBV1_ENABLED": 1.2,
+    "SMB_SIGNING_DISABLED": 1.3,
+    "ADCS_ESC8_HTTP": 1.4,
+    "EXPOSED_WINRM_HTTP": 1.5,
+    "EXPOSED_RDP_DC": 1.5,
+    "WEAK_TLS_LDAPS": 1.6,
+    "LDAPS_UNAVAILABLE": 1.8,
     "ADCS_ESCALATES_TO_DOMAIN": 99.0,  # служебное ребро (устраняется через CAN_ENROLL_ESC*)
 }
 
@@ -571,6 +607,15 @@ EDGE_EXPLOIT_PROB: Dict[str, float] = {
     "GPO_ABUSE": 0.78,
     "CAN_RDP": 0.70,
     "CAN_ASREP_ROAST": 0.65,
+        "ANONYMOUS_LDAP_READ": 0.90,
+    "ADCS_ESC8_HTTP": 0.85,
+    "SMBV1_ENABLED": 0.80,
+    "SMB_SIGNING_DISABLED": 0.78,
+    "DNS_AXFR_ALLOWED": 0.75,
+    "WEAK_TLS_LDAPS": 0.65,
+    "LDAPS_UNAVAILABLE": 0.60,
+    "EXPOSED_WINRM_HTTP": 0.55,
+    "EXPOSED_RDP_DC": 0.50,
     "CAN_KERBEROAST": 0.55,
 }
 
