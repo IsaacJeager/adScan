@@ -100,6 +100,36 @@ MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "mitre_name": "ADCS ESC1 Certificate Abuse",
         "remediation": "Отключить 'Supply in the request' в шаблоне сертификата или включить одобрение менеджера CA.",
     },
+    "CAN_ENROLL_ESC2": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS ESC2 Any Purpose / SubCA Template",
+        "remediation": "Ограничить EKU шаблона и права Enroll доверенными группами.",
+    },
+    "CAN_ENROLL_ESC3": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS ESC3 Enrollment Agent Template",
+        "remediation": "Ограничить Enrollment Agent права и включить одобрение менеджера CA.",
+    },
+    "CAN_MODIFY_TEMPLATE_ESC4": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS ESC4 Vulnerable Template ACL",
+        "remediation": "Удалить права Write/WriteDacl/WriteOwner/GenericAll для непривилегированных субъектов.",
+    },
+    "CAN_ENROLL_ESC9": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS ESC9 No Security Extension",
+        "remediation": "Снять CT_FLAG_NO_SECURITY_EXTENSION и включить StrongCertificateBindingEnforcement = 2.",
+    },
+    "CAN_ENROLL_ESC15": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS ESC15 (CVE-2024-49019)",
+        "remediation": "Установить обновления Windows (CVE-2024-49019) и отключить устаревший шаблон Schema v1.",
+    },
+    "ADCS_ESCALATES_TO_DOMAIN": {
+        "mitre_id": "T1649",
+        "mitre_name": "ADCS Certificate-Based Domain Escalation",
+        "remediation": "Исправить конфигурацию уязвимого шаблона сертификатов AD CS на CA.",
+    },
     "TRUSTS": {
         "mitre_id": "T1482",
         "mitre_name": "Domain Trust Relationship",

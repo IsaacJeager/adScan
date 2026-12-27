@@ -3,7 +3,7 @@ from __future__ import annotations
 import html
 from typing import Any, Dict, List, Set, Tuple
 
-CRITICAL_RED = {"GENERIC_ALL", "WRITEDACL", "WRITE_OWNER", "OWNS", "DCSYNC", "FORCE_CHANGE_PASSWORD", "ADD_MEMBER", "ADD_KEY_CREDENTIAL_LINK", "ALLOWED_TO_ACT", "GPO_ABUSE", "CAN_ENROLL_ESC1"}
+CRITICAL_RED = {"GENERIC_ALL", "WRITEDACL", "WRITE_OWNER", "OWNS", "DCSYNC", "FORCE_CHANGE_PASSWORD", "ADD_MEMBER", "ADD_KEY_CREDENTIAL_LINK", "ALLOWED_TO_ACT", "GPO_ABUSE", "CAN_ENROLL_ESC1", "CAN_ENROLL_ESC2", "CAN_ENROLL_ESC3", "CAN_MODIFY_TEMPLATE_ESC4", "CAN_ENROLL_ESC9", "CAN_ENROLL_ESC15", "ADCS_ESCALATES_TO_DOMAIN"}
 ATTACK_ORANGE = {"CAN_ASREP_ROAST", "CAN_KERBEROAST", "UNCONSTRAINED_DELEGATION", "ALLOWED_TO_DELEGATE"}
 
 KNOWN_GROUP_RIDS = {"-512", "-513", "-514", "-515", "-516", "-518", "-519", "-520", "-544", "-548", "-551"}
@@ -18,6 +18,8 @@ def _node_kind(node: Dict[str, Any]) -> str:
 
     if nid.startswith("entrypoint:"):
         return "Entrypoint"
+    if nid.startswith("adcs_template:") or "certificatetemplate" in labels:
+        return "ADCS"
     if "addomain" in labels or "domain" in labels:
         return "Domain"
     if "adcomputer" in labels or "computer" in labels:
@@ -64,7 +66,7 @@ def _select_relevant_subgraph(
         if n["id"] in domain_ids:
             continue
         kind = _node_kind(n)
-        if kind in ("Computer", "Entrypoint") or n.get("high_value"):
+        if kind in ("Computer", "Entrypoint", "ADCS") or n.get("high_value"):
             keep_ids.add(n["id"])
 
     for e in edges:
@@ -82,7 +84,7 @@ def _select_relevant_subgraph(
 def _compute_layout(nodes: List[Dict[str, Any]]) -> Tuple[Dict[str, Tuple[int, int, str]], int, int]:
     """Раскладывает узлы по 3 зонам в стиле GOAD с 2-колоночной сеткой при большом числе элементов."""
     left_nodes = [n for n in nodes if _node_kind(n) in ("Entrypoint", "User")]
-    center_nodes = [n for n in nodes if _node_kind(n) == "Computer"]
+    center_nodes = [n for n in nodes if _node_kind(n) in ("Computer", "ADCS")]
     right_nodes = [n for n in nodes if _node_kind(n) == "Group"]
 
     left_nodes.sort(key=lambda n: (0 if _node_kind(n) == "Entrypoint" else 1, 0 if n.get("high_value") else 1, n["label"]))

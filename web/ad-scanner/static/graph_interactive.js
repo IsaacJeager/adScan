@@ -34,6 +34,7 @@
     const id = String(node.id || "");
     const label = String(node.label || "");
     if (id.startsWith("entrypoint:")) return "Entrypoint";
+    if (id.startsWith("adcs_template:")) return "ADCS";
     if (label.endsWith("$") || (label.includes(".") && !label.startsWith("["))) return "Computer";
     if (id.startsWith("S-1-5-32-") || GROUP_RIDS.test(id) || GROUP_WORDS.test(label)) return "Group";
     return "User";
@@ -61,6 +62,18 @@
             background: "#0891b2",
             border: "#22d3ee",
             highlight: { background: "#06b6d4", border: "#cffafe" },
+          },
+        });
+      } else if (kind === "ADCS") {
+        updates.push({
+          id: n.id,
+          shape: "box",
+          borderWidth: 2,
+          font: { color: "#ffffff", size: 12, face: "monospace" },
+          color: {
+            background: "#db2777",
+            border: "#f9a8d4",
+            highlight: { background: "#ec4899", border: "#fdf2f8" },
           },
         });
       }

@@ -559,7 +559,7 @@ def build_ad_graph_from_ldap(
     except Exception:
         pass
 
-    # 5. Графовый ADCS (ESC1, ESC2, ESC3, ESC4, ESC9, ESC15 -> Domain)
+    # 5. Графовый ADCS (ESC1, ESC2, ESC3, ESC4, ESC9, ESC15 -> CertificateTemplate -> Domain)
     if domain_node_id:
         try:
             from graph.adcs_assessor import assess_adcs_templates, save_adcs_assessment
@@ -569,11 +569,30 @@ def build_ad_graph_from_ldap(
             for finding in adcs_assessment.get("findings", []):
                 if not finding.get("vulnerable"):
                     continue
-                edge_rel = finding.get("edge_relation") or "CAN_ENROLL_ESC1"
+                tpl_name = str(finding.get("template_name") or "UnknownTemplate")
+                check_id = str(finding.get("check_id") or "ADCS-ESC1")
+                edge_rel = str(finding.get("edge_relation") or "CAN_ENROLL_ESC1")
+                tpl_node_id = f"adcs_template:{tpl_name}"
+
+                if tpl_node_id not in nodes_by_id:
+                    nodes_by_id[tpl_node_id] = {
+                        "id": tpl_node_id,
+                        "type": "CertificateTemplate",
+                        "label": f"ADCS: {tpl_name} ({check_id})",
+                        "domain": domain,
+                        "isTierZero": False,
+                        "enabled": True,
+                        "has_spn": False,
+                    }
+
+                has_src = False
                 for sid in finding.get("principals_sids", []):
                     src_id = resolve_principal(sid)
                     if src_id:
-                        add_edge(src_id, domain_node_id, edge_rel)
+                        add_edge(src_id, tpl_node_id, edge_rel)
+                        has_src = True
+                if has_src:
+                    add_edge(tpl_node_id, domain_node_id, "ADCS_ESCALATES_TO_DOMAIN")
         except Exception:
             pass
 
