@@ -427,8 +427,17 @@ def diff_snapshots(before: str, after: str, max_hops: int = 6) -> dict:
     before_paths = _compute_snapshot_paths(before_payload, max_hops=max_hops)
     after_paths = _compute_snapshot_paths(after_payload, max_hops=max_hops)
 
+    has_adcs_before = any(str(n.get("id", "")).startswith("adcs_template:") for n in before_payload.get("nodes", []))
+    has_adcs_after = any(str(n.get("id", "")).startswith("adcs_template:") for n in after_payload.get("nodes", []))
+    normalize_adcs = has_adcs_before != has_adcs_after
+
     def _sig(p: Dict[str, Any]) -> str:
-        return " -> ".join(p["nodes"]) + " | " + ",".join(p["edges"])
+        nodes = p["nodes"]
+        edges = p["edges"]
+        if normalize_adcs:
+            nodes = [n for n in nodes if not str(n).startswith("ADCS:")]
+            edges = [e for e in edges if e != "ADCS_ESCALATES_TO_DOMAIN"]
+        return " -> ".join(nodes) + " | " + ",".join(edges)
 
     before_map = {_sig(p): p for p in before_paths}
     after_map = {_sig(p): p for p in after_paths}
@@ -436,8 +445,9 @@ def diff_snapshots(before: str, after: str, max_hops: int = 6) -> dict:
     remediated = [before_map[k] for k in before_map if k not in after_map]
     introduced = [after_map[k] for k in after_map if k not in before_map]
 
-    before_risk_edges = sum(1 for e in before_payload["edges"] if e["type"] != "MEMBER_OF")
-    after_risk_edges = sum(1 for e in after_payload["edges"] if e["type"] != "MEMBER_OF")
+    ignored_edges = {"MEMBER_OF", "ADCS_ESCALATES_TO_DOMAIN"}
+    before_risk_edges = sum(1 for e in before_payload["edges"] if e["type"] not in ignored_edges)
+    after_risk_edges = sum(1 for e in after_payload["edges"] if e["type"] not in ignored_edges)
 
     score_before = _security_score(before_paths, before_risk_edges)
     score_after = _security_score(after_paths, after_risk_edges)
