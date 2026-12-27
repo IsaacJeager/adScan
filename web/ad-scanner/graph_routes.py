@@ -177,7 +177,7 @@ def _compute_snapshot_paths(payload: Dict[str, Any], max_hops: int = 6) -> List[
     results: List[Dict[str, Any]] = []
 
     for src_id, src_node in nodes.items():
-        if src_id in tz_ids:
+        if src_id in tz_ids or str(src_id).startswith("adcs_template:"):
             continue
         # BFS до каждого достижимого Tier Zero узла
         queue = deque([(src_id, [src_node["name"]], [], 0.0)])
@@ -277,7 +277,16 @@ def ingest_graph(req: IngestRequest) -> dict:
 
 @router.get("/paths")
 def get_attack_paths(max_hops: int = 6, limit: int = 25, include_tier_zero_sources: bool = False) -> dict:
-    tz_filter = "" if include_tier_zero_sources else "AND coalesce(src.high_value, false) = false"
+    adcs_src_filter = (
+        "AND NOT coalesce(src.id, '') STARTS WITH 'adcs_template:' "
+        "AND NOT coalesce(src.object_id, '') STARTS WITH 'adcs_template:' "
+        "AND NOT coalesce(src.name, '') STARTS WITH 'ADCS:'"
+    )
+    tz_filter = (
+        adcs_src_filter
+        if include_tier_zero_sources
+        else f"AND coalesce(src.high_value, false) = false {adcs_src_filter}"
+    )
     query = f"""
     MATCH p = shortestPath(
       (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {{high_value: true}})
@@ -404,7 +413,7 @@ def get_graph_metrics(max_hops: int = 6) -> dict:
         "tier_zero_nodes": node_stats["tier_zero_nodes"] if node_stats else 0,
         "total_edges": sum(edges_by_type.values()),
         "edges_by_type": edges_by_type,
-        "attack_paths_to_tier_zero": len(paths),
+        "attack_paths_to_tier_zero": len(scored_paths),
         "max_path_risk_score": max((p.get("weighted_risk", p.get("risk_score", 0.0)) for p in scored_paths), default=0.0),
     }
 
