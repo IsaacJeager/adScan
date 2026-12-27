@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from graph.ingest import load_graph_export
 from graph.neo4j_client import Neo4jGraphClient
+from graph.risk_engine import compute_optimal_remediation_plan
 
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -217,7 +218,7 @@ def _compute_snapshot_paths(payload: Dict[str, Any], max_hops: int = 6) -> List[
 
 def _security_score(paths: List[Dict[str, Any]], total_risk_edges: int) -> int:
     """Единый индекс защищённости домена (0..100), синхронизированный с What-If (risk_engine)."""
-    from graph.risk_engine import compute_security_score, score_attack_path
+    from graph.risk_engine import compute_security_score, score_attack_path, compute_optimal_remediation_plan
 
     normalized: List[Dict[str, Any]] = []
     for pt in paths:
@@ -710,6 +711,74 @@ def export_html_report(max_hops: int = 6) -> str:
             )
         return "".join(rows)
 
+    def _section_remediation_plan() -> str:
+        plan = get_optimal_remediation_plan(max_hops=max_hops, max_steps=10)
+        steps = plan.get("steps") or []
+        if not steps:
+            return (
+                "<h2>6. Оптимальный план устранения путей атак (Weighted Min-Cut &amp; Noisy-OR)</h2>"
+                "<div class='meta'>Активных путей эскалации к Tier Zero не обнаружено — дополнительный разрез графа не требуется.</div>"
+            )
+
+        rows = []
+        for s in steps:
+            edge_str = f"{html.escape(str(s['from_node']))} &rarr; {html.escape(str(s['to_node']))}"
+            rows.append(
+                "<tr>"
+                f"<td><b>{s['step']}</b></td>"
+                f"<td>{edge_str}<br><code>{html.escape(str(s['relation']))}</code></td>"
+                f"<td>{html.escape(str(s.get('mitre_id', 'N/A')))}</td>"
+                f"<td>{s['operational_cost']}</td>"
+                f"<td><b>{s['efficiency_ratio']}</b></td>"
+                f"<td>-{s['paths_eliminated']} / ост. {s['paths_remaining']} ({s['cumulative_reduction_pct']}%)</td>"
+                f"<td><b>{s['projected_security_score']} / 100</b></td>"
+                f"<td><code>{html.escape(str(s.get('remediation', '')))}</code></td>"
+                "</tr>"
+            )
+
+        cut_items = []
+        for ce in plan.get("exact_min_cut_edges") or []:
+            cut_items.append(
+                f"<li><code>{html.escape(str(ce['from_node']))} -[{html.escape(str(ce['relation']))}]-&gt; "
+                f"{html.escape(str(ce['to_node']))}</code> (c={ce['operational_cost']})</li>"
+            )
+        cut_html = (
+            "<div style='margin:-12px 0 24px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;color:#334155;'>"
+            f"<b>Точный минимальный S&ndash;T разрез (алгоритм Эдмондса&ndash;Карпа, C* = {plan.get('exact_min_cut_cost')}):</b>"
+            f"<ul style='margin:6px 0 0 18px;padding:0;'>{''.join(cut_items)}</ul>"
+            "</div>"
+            if cut_items
+            else ""
+        )
+
+        rho = plan.get("approximation_ratio")
+        rho_txt = f"{rho}" if rho is not None else "N/A"
+        p_init = plan.get("initial_compromise_prob", 0.0)
+        p_proj = plan.get("projected_compromise_prob", 0.0)
+
+        return (
+            "<h2>6. Оптимальный план устранения путей атак (Weighted Min-Cut &amp; Noisy-OR)</h2>"
+            "<div class='kpi-grid'>"
+            f"<div class='kpi'><div>Путей к Tier Zero</div><div class='val'>{plan['initial_paths']} &rarr; {plan['remaining_paths']}</div></div>"
+            f"<div class='kpi'><div>Прогноз Score</div><div class='val' style='color:#16a34a;'>{plan['initial_security_score']} &rarr; {plan['projected_security_score']}</div></div>"
+            f"<div class='kpi'><div>P<sub>T0</sub> (Noisy-OR)</div><div class='val'>{p_init} &rarr; {p_proj}</div></div>"
+            f"<div class='kpi'><div>Greedy / Min-Cut (&rho;)</div><div class='val'>{plan['total_operational_cost']} / {plan.get('exact_min_cut_cost')} ({rho_txt})</div></div>"
+            "</div>"
+            "<div style='margin:0 0 14px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;color:#334155;'>"
+            "<b>Математическая модель оптимизации:</b> "
+            "жадный критерий выбора ребра <code>e* = argmax_e ( &sum;<sub>p&isin;P(e)</sub> R(p) / c(e) )</code> "
+            "с итеративным пересчётом обходных путей; "
+            "вероятностная оценка компрометации <b>Noisy-OR</b> <code>P<sub>T0</sub>(G) = 1 &minus; &prod;<sub>&pi;&isin;P</sub>(1 &minus; &prod;<sub>e&isin;&pi;</sub> p(e))</code>; "
+            "нижняя граница стоимости полного отсечения <code>C*<sub>min</sub></code> вычислена по теореме Форда&ndash;Фалкерсона (Эдмондс&ndash;Карп), "
+            f"коэффициент аппроксимации <code>&rho; = C<sub>greedy</sub> / C*<sub>min</sub> = {rho_txt}</code>."
+            "</div>"
+            "<table>"
+            "<thead><tr><th>Шаг</th><th>Связь / Вектор</th><th>MITRE</th><th>c(e)</th><th>Eff</th><th>Эффект</th><th>Score</th><th>Рекомендация</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody>"
+            "</table>"
+            + cut_html
+        )
+
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -768,6 +837,8 @@ def export_html_report(max_hops: int = 6) -> str:
   </table>
 
   {_section_adcs()}
+
+  {_section_remediation_plan()}
 </body>
 </html>"""
 
@@ -868,6 +939,29 @@ def simulate_remediation(req: WhatIfRequest) -> dict:
         remove_node=req.remove_node,
         max_hops=req.max_hops,
     )
+
+
+
+
+@router.get("/remediation-plan")
+def get_optimal_remediation_plan(max_hops: int = 6, max_steps: int = 10) -> dict:
+    """
+    Рассчитывает оптимальную последовательность устранения рёбер (Weighted Minimum Cut / Hitting Set),
+    разрывающую все пути эскалации к Tier Zero с минимальной операционной стоимостью.
+    """
+    topo = get_graph_topology(limit_nodes=500)
+    plan = compute_optimal_remediation_plan(
+        topo.get("nodes", []),
+        topo.get("edges", []),
+        max_hops=max_hops,
+        max_steps=max_steps,
+    )
+    for st in plan.get("steps", []):
+        meta = MITRE_REMEDIATION.get(st["relation"], {})
+        st["mitre_id"] = meta.get("mitre_id", "N/A")
+        st["mitre_name"] = meta.get("mitre_name", st["relation"])
+        st["remediation"] = meta.get("remediation", "Ограничить права доступа для данной связи.")
+    return plan
 
 
 @router.get("/inventory")

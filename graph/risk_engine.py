@@ -383,3 +383,324 @@ def simulate_what_if(
         "paths_eliminated": eliminated,
         "paths_reduction_pct": reduction_pct,
     }
+
+
+# Операционная стоимость устранения связи c(e) для задачи Weighted Minimum Cut / Hitting Set
+EDGE_REMEDIATION_COST: Dict[str, float] = {
+    "CAN_ASREP_ROAST": 1.0,
+    "CAN_KERBEROAST": 1.2,
+    "CAN_ENROLL_ESC1": 1.2,
+    "CAN_ENROLL_ESC2": 1.3,
+    "CAN_ENROLL_ESC3": 1.3,
+    "CAN_MODIFY_TEMPLATE_ESC4": 1.4,
+    "CAN_ENROLL_ESC9": 1.3,
+    "CAN_ENROLL_ESC15": 1.3,
+    "SHARES_PASSWORD_WITH": 1.5,
+    "FORCE_CHANGE_PASSWORD": 1.8,
+    "ADD_MEMBER": 2.0,
+    "ADD_KEY_CREDENTIAL_LINK": 2.0,
+    "ALLOWED_TO_ACT": 2.2,
+    "ALLOWED_TO_DELEGATE": 2.2,
+    "UNCONSTRAINED_DELEGATION": 2.5,
+    "GENERIC_ALL": 2.5,
+    "WRITEDACL": 2.5,
+    "WRITE_OWNER": 2.5,
+    "OWNS": 2.5,
+    "GPO_ABUSE": 2.8,
+    "DCSYNC": 3.0,
+    "CAN_RDP": 2.0,
+    "MEMBER_OF": 5.0,
+    "ADCS_ESCALATES_TO_DOMAIN": 99.0,  # служебное ребро (устраняется через CAN_ENROLL_ESC*)
+}
+
+
+def compute_optimal_remediation_plan(
+    nodes: List[Dict[str, Any]],
+    edges: List[Dict[str, Any]],
+    max_hops: int = 6,
+    max_steps: int = 10,
+) -> Dict[str, Any]:
+    """
+    Жадный алгоритм взвешенного минимального разреза (Weighted Hitting Set / Min-Cut)
+    с пересчётом обходных путей на каждом шаге: находит минимальную последовательность
+    удаления рёбер, снижающую число путей к Tier Zero до 0 с минимальной стоимостью c(e).
+    """
+    node_map = {n["id"]: n for n in nodes}
+
+    def _clean_paths(cur_edges: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        raw = compute_paths_from_topology(nodes, cur_edges, max_hops=max_hops)
+        return [p for p in raw if not str((p.get("nodes") or [""])[0]).startswith("ADCS:")]
+
+    working_edges = list(edges)
+    initial_paths = _clean_paths(working_edges)
+    ignored_risk = {"MEMBER_OF", "ADCS_ESCALATES_TO_DOMAIN"}
+    initial_risk_edges = sum(1 for e in working_edges if e.get("relation") not in ignored_risk)
+    initial_score = compute_security_score(initial_paths, initial_risk_edges)
+    initial_count = len(initial_paths)
+
+    steps: List[Dict[str, Any]] = []
+    current_paths = initial_paths
+    total_cost = 0.0
+
+    for step_idx in range(1, max_steps + 1):
+        if not current_paths:
+            break
+
+        # Подсчёт суммарного риска путей, проходящих через каждое ребро (from, rel, to)
+        edge_risk_sum: Dict[Tuple[str, str, str], float] = {}
+        edge_path_cnt: Dict[Tuple[str, str, str], int] = {}
+
+        for pt in current_paths:
+            p_nodes = pt.get("nodes") or []
+            p_edges = pt.get("edges") or []
+            p_risk = float(pt.get("weighted_risk", pt.get("risk_score", 1.0)) or 1.0)
+            seen_in_path: Set[Tuple[str, str, str]] = set()
+            for u, rel, v in zip(p_nodes, p_edges, p_nodes[1:]):
+                key = (str(u), str(rel), str(v))
+                if key in seen_in_path:
+                    continue
+                seen_in_path.add(key)
+                edge_risk_sum[key] = edge_risk_sum.get(key, 0.0) + p_risk
+                edge_path_cnt[key] = edge_path_cnt.get(key, 0) + 1
+
+        if not edge_risk_sum:
+            break
+
+        # Выбор ребра e* = argmax (sum R(p) / c(e))
+        best_key = max(
+            edge_risk_sum.keys(),
+            key=lambda k: (
+                edge_risk_sum[k] / EDGE_REMEDIATION_COST.get(k[1], 2.5),
+                edge_path_cnt[k],
+            ),
+        )
+        u_name, rel, v_name = best_key
+        cost = EDGE_REMEDIATION_COST.get(rel, 2.5)
+        efficiency = round(edge_risk_sum[best_key] / cost, 2)
+
+        # Удаляем выбранное ребро из графа и пересчитываем пути (учитывая обходные маршруты)
+        before_cnt = len(current_paths)
+        next_edges = []
+        removed_now = 0
+        for e in working_edges:
+            s_lbl = node_map.get(e["from_id"], {}).get("label", e["from_id"])
+            t_lbl = node_map.get(e["to_id"], {}).get("label", e["to_id"])
+            if s_lbl == u_name and e.get("relation") == rel and t_lbl == v_name:
+                removed_now += 1
+                continue
+            next_edges.append(e)
+
+        if removed_now == 0:
+            break
+
+        working_edges = next_edges
+        next_paths = _clean_paths(working_edges)
+        after_cnt = len(next_paths)
+        eliminated = max(before_cnt - after_cnt, 0)
+        rem_risk_edges = sum(1 for e in working_edges if e.get("relation") not in ignored_risk)
+        next_score = compute_security_score(next_paths, rem_risk_edges)
+        total_cost = round(total_cost + cost, 2)
+
+        cum_elim = max(initial_count - after_cnt, 0)
+        cum_pct = round((cum_elim / initial_count) * 100.0, 1) if initial_count > 0 else 100.0
+
+        steps.append(
+            {
+                "step": step_idx,
+                "from_node": u_name,
+                "relation": rel,
+                "to_node": v_name,
+                "operational_cost": cost,
+                "efficiency_ratio": efficiency,
+                "paths_eliminated": eliminated,
+                "paths_remaining": after_cnt,
+                "cumulative_reduction_pct": cum_pct,
+                "projected_security_score": next_score,
+            }
+        )
+        current_paths = next_paths
+
+    final_score = steps[-1]["projected_security_score"] if steps else initial_score
+    initial_prob = compute_noisy_or_risk(initial_paths)
+    final_prob = compute_noisy_or_risk(current_paths)
+    exact_cut = compute_exact_min_cut(nodes, edges, initial_paths)
+    c_opt = exact_cut["exact_min_cut_cost"]
+    approx_ratio = round(total_cost / c_opt, 3) if c_opt > 0 and len(current_paths) == 0 else None
+
+    return {
+        "algorithm": "Iterative Weighted Minimum Cut (Greedy Hitting Set) + Exact Edmonds-Karp Bound",
+        "formula": "e* = argmax_e ( sum_{p in P(e)} R(p) / c(e) ); P_T0 = 1 - prod(1 - prod p(e))",
+        "initial_paths": initial_count,
+        "remaining_paths": len(current_paths),
+        "initial_security_score": initial_score,
+        "projected_security_score": final_score,
+        "initial_compromise_prob": initial_prob,
+        "projected_compromise_prob": final_prob,
+        "exact_min_cut_cost": c_opt,
+        "exact_min_cut_edges": exact_cut["exact_min_cut_edges"],
+        "approximation_ratio": approx_ratio,
+        "total_steps": len(steps),
+        "total_operational_cost": total_cost,
+        "full_mitigation_achieved": len(current_paths) == 0,
+        "steps": steps,
+    }
+
+
+# Вероятность успешной эксплуатации ребра p(e) in (0, 1] для модели Probabilistic Attack Graph / Noisy-OR
+EDGE_EXPLOIT_PROB: Dict[str, float] = {
+    "MEMBER_OF": 1.00,
+    "ADCS_ESCALATES_TO_DOMAIN": 0.98,
+    "DCSYNC": 0.95,
+    "CAN_ENROLL_ESC1": 0.90,
+    "CAN_ENROLL_ESC2": 0.85,
+    "CAN_ENROLL_ESC3": 0.85,
+    "CAN_MODIFY_TEMPLATE_ESC4": 0.85,
+    "CAN_ENROLL_ESC9": 0.80,
+    "CAN_ENROLL_ESC15": 0.80,
+    "GENERIC_ALL": 0.85,
+    "WRITEDACL": 0.82,
+    "WRITE_OWNER": 0.80,
+    "OWNS": 0.80,
+    "ADD_MEMBER": 0.85,
+    "FORCE_CHANGE_PASSWORD": 0.80,
+    "ADD_KEY_CREDENTIAL_LINK": 0.82,
+    "SHARES_PASSWORD_WITH": 0.88,
+    "ALLOWED_TO_ACT": 0.78,
+    "ALLOWED_TO_DELEGATE": 0.75,
+    "UNCONSTRAINED_DELEGATION": 0.75,
+    "GPO_ABUSE": 0.78,
+    "CAN_RDP": 0.70,
+    "CAN_ASREP_ROAST": 0.65,
+    "CAN_KERBEROAST": 0.55,
+}
+
+
+def compute_noisy_or_risk(paths: List[Dict[str, Any]]) -> float:
+    """
+    Вероятность компрометации Tier Zero по модели Noisy-OR:
+    P_T0 = 1 - prod_{pi in P} (1 - prod_{e in pi} p(e))
+    """
+    if not paths:
+        return 0.0
+    survive_prob = 1.0
+    for pt in paths:
+        p_edges = pt.get("edges") or []
+        if not p_edges:
+            continue
+        path_prob = 1.0
+        for rel in p_edges:
+            path_prob *= EDGE_EXPLOIT_PROB.get(str(rel), 0.60)
+        survive_prob *= max(0.0, 1.0 - path_prob)
+    return round(1.0 - survive_prob, 4)
+
+
+def compute_exact_min_cut(
+    nodes: List[Dict[str, Any]],
+    edges: List[Dict[str, Any]],
+    active_paths: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Точный минимальный взвешенный S-T разрез (теорема Форда-Фалкерсона, алгоритм Эдмондса-Карпа).
+    Даёт глобальную нижнюю границу стоимости полного отсечения Tier Zero (C*_min)
+    и оптимальный набор рёбер E*_cut.
+    """
+    from collections import deque
+
+    if not active_paths:
+        return {"exact_min_cut_cost": 0.0, "exact_min_cut_edges": []}
+
+    label_to_id = {n.get("label", n["id"]): n["id"] for n in nodes}
+    id_to_label = {n["id"]: n.get("label", n["id"]) for n in nodes}
+
+    sources: Set[str] = set()
+    targets: Set[str] = set()
+    for pt in active_paths:
+        p_nodes = pt.get("nodes") or []
+        if len(p_nodes) >= 2:
+            s_id = label_to_id.get(p_nodes[0], p_nodes[0])
+            t_id = label_to_id.get(p_nodes[-1], p_nodes[-1])
+            sources.add(s_id)
+            targets.add(t_id)
+
+    sources -= targets
+    if not sources or not targets:
+        return {"exact_min_cut_cost": 0.0, "exact_min_cut_edges": []}
+
+    S, T = "__SUPER_SOURCE__", "__SUPER_SINK__"
+    INF = 1e9
+
+    # Граф остаточных пропускных способностей: cap[u][v]
+    cap: Dict[str, Dict[str, float]] = {}
+    edge_meta: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+
+    def _add_cap(u: str, v: str, c: float) -> None:
+        cap.setdefault(u, {})
+        cap.setdefault(v, {})
+        cap[u][v] = cap[u].get(v, 0.0) + c
+        cap[v].setdefault(u, 0.0)
+
+    for s in sources:
+        _add_cap(S, s, INF)
+    for t in targets:
+        _add_cap(t, T, INF)
+
+    for e in edges:
+        u = e["from_id"]
+        v = e["to_id"]
+        rel = str(e.get("relation", ""))
+        cost = EDGE_REMEDIATION_COST.get(rel, 2.5)
+        _add_cap(u, v, cost)
+        edge_meta.setdefault((u, v), []).append({"relation": rel, "cost": cost})
+
+    # Алгоритм Эдмондса-Карпа (BFS по кратчайшему увеличивающему пути)
+    max_flow = 0.0
+    while True:
+        parent: Dict[str, str] = {S: S}
+        q = deque([S])
+        while q and T not in parent:
+            u = q.popleft()
+            for v, rem in cap.get(u, {}).items():
+                if v not in parent and rem > 1e-9:
+                    parent[v] = u
+                    q.append(v)
+        if T not in parent:
+            break
+        bottleneck = INF
+        cur = T
+        while cur != S:
+            prev = parent[cur]
+            bottleneck = min(bottleneck, cap[prev][cur])
+            cur = prev
+        cur = T
+        while cur != S:
+            prev = parent[cur]
+            cap[prev][cur] -= bottleneck
+            cap[cur][prev] += bottleneck
+            cur = prev
+        max_flow += bottleneck
+
+    # Восстановление рёбер минимального разреза: из достижимых от S в недостижимые
+    reachable: Set[str] = {S}
+    q = deque([S])
+    while q:
+        u = q.popleft()
+        for v, rem in cap.get(u, {}).items():
+            if v not in reachable and rem > 1e-9:
+                reachable.add(v)
+                q.append(v)
+
+    cut_edges: List[Dict[str, Any]] = []
+    for (u, v), metas in edge_meta.items():
+        if u in reachable and v not in reachable:
+            for m in metas:
+                cut_edges.append({
+                    "from_node": id_to_label.get(u, u),
+                    "relation": m["relation"],
+                    "to_node": id_to_label.get(v, v),
+                    "operational_cost": m["cost"],
+                })
+
+    return {
+        "exact_min_cut_cost": round(max_flow, 2),
+        "exact_min_cut_edges": cut_edges,
+    }
