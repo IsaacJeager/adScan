@@ -120,3 +120,26 @@ def test_exposure_edge_scores_as_medium_not_critical():
     assert scored["weighted_risk"] == 3.8
     assert scored["cvss_severity"] == "medium"
     assert scored["cvss_score"] < 7.0
+
+
+def test_tomcat_passive_audit_detects_legacy_branch_eol_and_manager():
+    def fake_fetch(url: str, timeout: float = 2.0):
+        if url == "http://192.168.10.20:8080/":
+            return 200, {"server": ""}, "<title>Apache Tomcat/9.0.124</title>"
+        if url.endswith("/manager/html"):
+            return 403, {}, "Forbidden"
+        if url == "http://192.168.10.21:8080/":
+            return 200, {}, "<title>Apache Tomcat/8.5.50</title>"
+        if url.endswith("/host-manager/html"):
+            return 401, {"www-authenticate": 'Basic realm="Tomcat"'}, "Unauthorized"
+        return 404, {}, ""
+
+    res = scanner.ScanResult(scan_mode="unauthenticated")
+    with patch.object(advanced_audits, "_fetch_http_passive", side_effect=fake_fetch):
+        advanced_audits._audit_tomcat_passive(["192.168.10.20", "192.168.10.21"], res, scanner.Finding)
+
+    by_key = {(f.username, f.status, f.severity): f.vulnerability or f.display_name for f in res.findings}
+    assert ("Tomcat@192.168.10.20", "vulnerable", "medium") in by_key
+    assert ("TomcatManager@192.168.10.20", "safe", "none") in by_key
+    assert ("Tomcat@192.168.10.21", "vulnerable", "high") in by_key
+    assert ("TomcatManager@192.168.10.21", "vulnerable", "high") in by_key

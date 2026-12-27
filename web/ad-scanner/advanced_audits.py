@@ -986,6 +986,184 @@ def _audit_smbv1_passive(hosts: List[str], result, Finding):
             )
 
 
+
+
+def _fetch_http_passive(url: str, timeout: float = 2.0):
+    """Безопасный read-only HTTP GET без редиректа авторизации и перебора паролей."""
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, headers={"User-Agent": "adScan-Passive/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            headers = {k.lower(): v for k, v in resp.headers.items()}
+            body = resp.read(65536).decode("utf-8", errors="ignore")
+            return resp.status, headers, body
+    except urllib.error.HTTPError as exc:
+        headers = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
+        try:
+            body = exc.read(65536).decode("utf-8", errors="ignore")
+        except Exception:
+            body = ""
+        return exc.code, headers, body
+    except Exception:
+        return None, {}, ""
+
+
+def _audit_tomcat_passive(hosts: List[str], result, Finding):
+    """
+    Пассивная оценка Apache Tomcat на порту 8080:
+    1) Извлечение версии из корневой страницы, заголовка Server или типовой страницы 404.
+    2) Проверка ветки Tomcat (<= 8 как EOL, 9.x как legacy branch, >= 10 как info).
+    3) Проверка удалённой доступности /manager/html и /host-manager/html (200/401 vs 403).
+    Примечание: точная проверка свежих CVE для патч-уровня требует внешней базы (например, nuclei/NVD).
+    """
+    import re
+
+    ver_pat = re.compile(r"Apache Tomcat/(\d+)\.(\d+)(?:\.(\d+))?", re.IGNORECASE)
+
+    for ip in hosts:
+        base_url = f"http://{ip}:8080"
+        code, headers, body = _fetch_http_passive(f"{base_url}/")
+        if code is None:
+            continue
+
+        server_hdr = headers.get("server", "")
+        version_match = ver_pat.search(body) or ver_pat.search(server_hdr)
+        err_body = ""
+        if not version_match:
+            _, err_hdrs, err_body = _fetch_http_passive(f"{base_url}/adscan-version-probe")
+            version_match = ver_pat.search(err_body) or ver_pat.search(err_hdrs.get("server", ""))
+
+        is_tomcat = bool(
+            version_match
+            or "tomcat" in body.lower()
+            or "tomcat" in err_body.lower()
+            or "coyote" in server_hdr.lower()
+        )
+
+        if version_match:
+            major = int(version_match.group(1))
+            ver_str = version_match.group(0).split("/", 1)[1]
+            if major <= 8:
+                result.add_finding(
+                    Finding(
+                        username=f"Tomcat@{ip}",
+                        display_name=f"Apache Tomcat {ver_str} ({ip}:8080)",
+                        status="vulnerable",
+                        vulnerability=f"Outdated / EOL Apache Tomcat {ver_str} (T1190)",
+                        severity="high",
+                        description=(
+                            f"На узле {ip}:8080 обнаружена устаревшая ветка Apache Tomcat {ver_str} "
+                            f"(major={major}), для которой обычно прекращён выпуск обновлений безопасности. "
+                            f"Evidence: HTTP {code}, version={ver_str}, Server='{server_hdr}'."
+                        ),
+                        remediation="Обновить Apache Tomcat до актуальной поддерживаемой ветки (10.1.x / 11.0.x), скрыть версию (ErrorReportValve showServerInfo='false') и ограничить доступ к порту 8080.",
+                        category="network",
+                    )
+                )
+            elif major == 9:
+                result.add_finding(
+                    Finding(
+                        username=f"Tomcat@{ip}",
+                        display_name=f"Apache Tomcat {ver_str} ({ip}:8080)",
+                        status="vulnerable",
+                        vulnerability=f"Legacy Apache Tomcat Branch {ver_str} / Version Disclosure (T1592.002)",
+                        severity="medium",
+                        description=(
+                            f"На узле {ip}:8080 доступна старая мажорная ветка Apache Tomcat {ver_str} с раскрытием точной версии "
+                            f"(MITRE ATT&CK T1592.002). Ветка 9.0.x старше 10.1.x/11.0.x; для проверки конкретных CVE "
+                            f"требуется сверка патч-уровня {ver_str} с актуальными бюллетенями Apache / NVD (или nuclei). "
+                            f"Evidence: HTTP {code}, version={ver_str}, Server='{server_hdr}'."
+                        ),
+                        remediation="Спланировать переход на актуальную ветку Tomcat 10.1.x / 11.0.x, сверять патч-уровень с Apache Security Advisories, установить showServerInfo='false' в server.xml и удалить штатные приложения docs/examples.",
+                        category="network",
+                    )
+                )
+            else:
+                result.add_finding(
+                    Finding(
+                        username=f"Tomcat@{ip}",
+                        display_name=f"Apache Tomcat {ver_str} ({ip}:8080)",
+                        status="safe",
+                        vulnerability=None,
+                        severity="info",
+                        description=(
+                            f"На узле {ip}:8080 обнаружен Apache Tomcat {ver_str} (современная мажорная ветка, "
+                            f"но версия раскрывается в ответе HTTP). Evidence: HTTP {code}, Server='{server_hdr}'."
+                        ),
+                        remediation="Рекомендуется отключить вывод версии (showServerInfo='false') и регулярно проверять патч-уровень по бюллетеням Apache.",
+                        category="network",
+                    )
+                )
+        elif is_tomcat:
+            result.add_finding(
+                Finding(
+                    username=f"Tomcat@{ip}",
+                    display_name=f"Apache Tomcat ({ip}:8080)",
+                    status="safe",
+                    vulnerability=None,
+                    severity="info",
+                    description=f"На узле {ip}:8080 обнаружен Apache Tomcat; точная версия в HTTP-ответах скрыта. Evidence: HTTP {code}, Server='{server_hdr}'.",
+                    remediation="Ограничить доступ к порту 8080 правилами Windows Firewall и проверять обновления локально.",
+                    category="network",
+                )
+            )
+
+        # Проверка удалённого доступа к панелям управления Tomcat
+        if is_tomcat:
+            for path in ("/manager/html", "/host-manager/html"):
+                m_code, m_hdrs, m_body = _fetch_http_passive(f"{base_url}{path}")
+                if m_code is None or m_code == 404:
+                    continue
+                if m_code == 200:
+                    result.add_finding(
+                        Finding(
+                            username=f"TomcatManager@{ip}",
+                            display_name=f"Tomcat {path} ({ip}:8080)",
+                            status="vulnerable",
+                            vulnerability=f"Apache Tomcat Manager Open Without Auth ({path}, T1190)",
+                            severity="critical",
+                            description=(
+                                f"Административный интерфейс {base_url}{path} доступен удалённо без аутентификации "
+                                f"(HTTP 200), что позволяет загрузить произвольный WAR-файл (RCE). Evidence: HTTP {m_code}."
+                            ),
+                            remediation="Удалить приложения manager/host-manager либо ограничить доступ в context.xml (RemoteAddrValve) и включить строгую аутентификацию.",
+                            category="network",
+                        )
+                    )
+                elif m_code == 401:
+                    result.add_finding(
+                        Finding(
+                            username=f"TomcatManager@{ip}",
+                            display_name=f"Tomcat {path} ({ip}:8080)",
+                            status="vulnerable",
+                            vulnerability=f"Exposed Apache Tomcat Manager Interface ({path}, T1190)",
+                            severity="high",
+                            description=(
+                                f"Интерфейс управления {base_url}{path} доступен из сети с запросом аутентификации (HTTP 401, "
+                                f"WWW-Authenticate: {m_hdrs.get('www-authenticate', '')}). При слабых учётных данных возможен "
+                                f"удалённый деплой WAR (MITRE ATT&CK T1190). Evidence: HTTP {m_code}."
+                            ),
+                            remediation="Ограничить доступ к /manager и /host-manager в context.xml только с 127.0.0.1 или административных IP, либо удалить эти приложения с рабочих станций.",
+                            category="network",
+                        )
+                    )
+                elif m_code == 403 and path == "/manager/html":
+                    result.add_finding(
+                        Finding(
+                            username=f"TomcatManager@{ip}",
+                            display_name=f"Tomcat Manager защищён ({ip}:8080)",
+                            status="safe",
+                            vulnerability=None,
+                            severity="none",
+                            description=f"Доступ к {base_url}{path} из сети заблокирован (HTTP 403, вероятно RemoteAddrValve).",
+                            remediation="Поддерживать ограничение доступа к панелям управления Tomcat по IP.",
+                            category="network",
+                        )
+                    )
+
+
 def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = ""):
     """
     Набор пассивных (read-only) проверок конфигурации AD для режима Blackbox
@@ -1016,3 +1194,8 @@ def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = 
     if dc_ip and dc_ip not in smb_hosts:
         smb_hosts.insert(0, dc_ip)
     _audit_smbv1_passive(smb_hosts, result, Finding)
+
+    # 6. Пассивный аудит Apache Tomcat на обнаруженных хостах с открытым портом 8080
+    tomcat_hosts = [h["ip"] for h in (getattr(result, "discovered_hosts", []) or []) if h.get("ip") and 8080 in (h.get("open_ports") or [])]
+    if tomcat_hosts:
+        _audit_tomcat_passive(tomcat_hosts, result, Finding)

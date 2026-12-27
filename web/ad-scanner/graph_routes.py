@@ -41,6 +41,16 @@ MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "mitre_name": "Adversary-in-the-Middle: SMB Signing Not Required (NTLM Relay)",
         "remediation": "Включить GPO: Microsoft network server: Digitally sign communications (always) = Enabled.",
     },
+    "OUTDATED_TOMCAT": {
+        "mitre_id": "T1592.002",
+        "mitre_name": "Gather Victim Host Information: Legacy Apache Tomcat / Version Disclosure",
+        "remediation": "Перейти на актуальную ветку Apache Tomcat 10.1.x / 11.0.x, скрыть версию (showServerInfo='false') и сверять патч-уровень по бюллетеням Apache.",
+    },
+    "EXPOSED_TOMCAT_MANAGER": {
+        "mitre_id": "T1190",
+        "mitre_name": "Exploit Public-Facing Application: Exposed Tomcat Manager",
+        "remediation": "Удалить /manager и /host-manager либо ограничить доступ в context.xml через RemoteAddrValve (127.0.0.1).",
+    },
     "SMBV1_ENABLED": {
         "mitre_id": "T1210",
         "mitre_name": "Exploitation of Remote Services: Deprecated SMBv1 Enabled",

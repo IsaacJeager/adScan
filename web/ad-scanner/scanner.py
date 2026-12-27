@@ -244,6 +244,19 @@ def _build_blackbox_graph_payload(
                     "isTierZero": host_ip == dc_ip,
                 }
             _add_edge(unauth_id, target_id, "SMBV1_ENABLED")
+        elif "tomcat" in vuln:
+            host_ip = uname.split("@", 1)[1] if "@" in uname else dc_ip
+            target_id = dc_node_id if host_ip == dc_ip else f"host:{host_ip}"
+            if target_id not in nodes_by_id:
+                nodes_by_id[target_id] = {
+                    "id": target_id,
+                    "label": host_ip,
+                    "kind": "Computer",
+                    "domain": domain,
+                    "isTierZero": host_ip == dc_ip,
+                }
+            edge_type = "EXPOSED_TOMCAT_MANAGER" if "manager" in vuln else "OUTDATED_TOMCAT"
+            _add_edge(unauth_id, target_id, edge_type)
         elif "weak ldaps" in vuln:
             _add_edge(unauth_id, dc_node_id, "WEAK_TLS_LDAPS")
         elif "ldaps" in vuln:
