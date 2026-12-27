@@ -24,19 +24,24 @@
 
   function isTierZeroNode(node) {
     if (!node) return false;
-    if (/tier zero:\s*да/i.test(String(node.title || ""))) return true;
+    if (node._raw && node._raw.high_value) return true;
     const orig = origNodes.get(node.id);
-    const bg = orig && orig.color && (typeof orig.color === "string" ? orig.color : orig.color.background);
+    if (orig && orig._raw && orig._raw.high_value) return true;
+    if (/tier zero:\s*да/i.test(String(node.title || ""))) return true;
+    const colorObj = (orig && orig.color) || node.color;
+    const bg = colorObj && (typeof colorObj === "string" ? colorObj : colorObj.background);
     return bg === "#ef4444" || bg === "#dc2626" || bg === "#b91c1c";
   }
 
   function inferKind(node) {
     const id = String(node.id || "");
     const label = String(node.label || "");
-    if (id.startsWith("entrypoint:")) return "Entrypoint";
+    const labels = (node._raw && Array.isArray(node._raw.labels)) ? node._raw.labels : [];
+    if (id.startsWith("entrypoint:") || id === "unauth_net" || label.startsWith("[Unauthenticated")) return "Entrypoint";
     if (id.startsWith("adcs_template:")) return "ADCS";
-    if (label.endsWith("$") || (label.includes(".") && !label.startsWith("["))) return "Computer";
-    if (id.startsWith("S-1-5-32-") || GROUP_RIDS.test(id) || GROUP_WORDS.test(label)) return "Group";
+    if (labels.includes("ADDomain")) return "Domain";
+    if (labels.includes("ADComputer") || label.endsWith("$") || (label.includes(".") && !label.startsWith("["))) return "Computer";
+    if (labels.includes("ADGroup") || id.startsWith("S-1-5-32-") || GROUP_RIDS.test(id) || GROUP_WORDS.test(label)) return "Group";
     return "User";
   }
 
@@ -44,7 +49,7 @@
     const nDS = net.body.data.nodes;
     const updates = [];
     nDS.forEach((n) => {
-      if (isTierZeroNode(n) || String(n.id || "").startsWith("entrypoint:")) return;
+      if (isTierZeroNode(n) || String(n.id || "").startsWith("entrypoint:") || String(n.id || "") === "unauth_net") return;
       const kind = inferKind(n);
       if (kind === "Group") {
         updates.push({

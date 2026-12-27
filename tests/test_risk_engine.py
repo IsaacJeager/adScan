@@ -143,3 +143,25 @@ def test_tomcat_passive_audit_detects_legacy_branch_eol_and_manager():
     assert ("TomcatManager@192.168.10.20", "safe", "none") in by_key
     assert ("Tomcat@192.168.10.21", "vulnerable", "high") in by_key
     assert ("TomcatManager@192.168.10.21", "vulnerable", "high") in by_key
+
+
+def test_blast_radius_caps_exposure_only_vectors_below_critical():
+    from graph.risk_engine import compute_blast_radius
+
+    nodes = [
+        {"id": "unauth_net", "label": "[Unauthenticated Network]", "high_value": False},
+        {"id": "dc", "label": "WIN-VG40QU2H943.diplom.local", "high_value": True},
+        {"id": "win10", "label": "192.168.10.20", "high_value": False},
+        {"id": "dom", "label": "diplom.local", "high_value": True},
+    ]
+    edges = [
+        {"from_id": "unauth_net", "to_id": "dc", "relation": "EXPOSED_WINRM_HTTP"},
+        {"from_id": "unauth_net", "to_id": "win10", "relation": "SMB_SIGNING_DISABLED"},
+        {"from_id": "unauth_net", "to_id": "win10", "relation": "OUTDATED_TOMCAT"},
+        {"from_id": "unauth_net", "to_id": "win10", "relation": "EXPOSED_TOMCAT_MANAGER"},
+    ]
+    rows = compute_blast_radius(nodes, edges, max_hops=6, limit=10)
+    assert len(rows) == 1
+    assert rows[0]["name"] == "[Unauthenticated Network]"
+    assert rows[0]["impact_score"] == 6.6
+    assert rows[0]["impact_score"] < 7.0

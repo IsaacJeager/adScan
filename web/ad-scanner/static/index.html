@@ -643,6 +643,7 @@
       targetText.textContent = activeScope;
 
       $('statModeText').textContent = cfg.scan_mode === 'unauthenticated' ? 'Blackbox Recon' : 'Authenticated Audit';
+      if (typeof window.applyScanModeUI === 'function') window.applyScanModeUI(cfg.scan_mode || 'authenticated', currentDiscoveredHosts);
     }
 
     function populateTargetForm(cfg) {
@@ -969,6 +970,7 @@
           updateKPIs(data);
           renderDiscoveredHosts(currentDiscoveredHosts, data.target_scope);
           renderTable();
+          if (typeof window.applyScanModeUI === 'function') window.applyScanModeUI(data.scan_mode || (cachedConfig && cachedConfig.scan_mode) || 'authenticated', currentDiscoveredHosts);
           return data;
         }
       } catch (e) {
@@ -1065,7 +1067,7 @@
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
     <div>
       <h2 style="margin:0;font-size:18px;font-weight:700;color:#f8fafc;">Neo4j Attack Graph &amp; Risk Analytics</h2>
-      <span id="graph-status" style="font-size:12px;color:#94a3b8;">Готово</span>
+      <span id="graph-status" style="font-size:12px;color:#94a3b8;">Готово</span> <span id="graph-mode-pill" style="margin-left:8px;padding:1px 7px;border-radius:4px;font-size:11px;border:1px solid #334155;background:#1e293b;color:#38bdf8;"></span> <label id="graph-show-auth-wrap" style="display:none;margin-left:8px;font-size:11px;color:#94a3b8;cursor:pointer;vertical-align:middle;"><input type="checkbox" id="graph-show-auth-tools" style="vertical-align:middle;margin-right:3px;">Показать Lab Proof (Auth)</label>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <select id="graph-filename" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;min-width:240px;"></select>
@@ -1173,7 +1175,7 @@
   <div id="whatif-output" style="display:none;margin-bottom:16px;padding:12px;border-radius:8px;border:1px solid #6366f1;background:#1e1b4b;color:#e0e7ff;font-size:13px;"></div>
 
   <!-- Таблица Blast Radius (Радиус поражения) -->
-  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Радиус поражения (Blast Radius) непривилегированных объектов</h3>
+  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Радиус поражения и экспозиции (Blast Radius / Worst-Case Reachability)</h3>
   <div style="overflow-x:auto;margin-bottom:16px;">
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead>
@@ -1182,7 +1184,7 @@
           <th style="padding:6px;">Достижимо объектов</th>
           <th style="padding:6px;">Достижимо Tier Zero</th>
           <th style="padding:6px;">Опасные векторы</th>
-          <th style="padding:6px;">Impact (0–10)</th>
+          <th style="padding:6px;" title="Для exposure-векторов без доказанной компрометации оценка ограничена 6.9/10">Потенц. Impact (0–10)</th>
           <th style="padding:6px;">Симуляция</th>
         </tr>
       </thead>
@@ -1266,14 +1268,16 @@
   </div>
 
   <!-- Evidence Card по объекту AD -->
-  <div style="margin:12px 0 14px;padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
+  <div id="evidence-card-panel" style="margin:12px 0 14px;padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-      <strong style="font-size:13px;color:#e2e8f0;">Evidence Card:</strong>
-      <input id="evidence-target-input" type="text" value="svc_sql" placeholder="svc_sql или WIN-VG40QU2H943.diplom.local"
+      <strong id="evidence-card-title" style="font-size:13px;color:#e2e8f0;">Evidence Card:</strong>
+      <input id="evidence-target-input" list="evidence-target-list" type="text" value="svc_sql" placeholder="svc_sql или WIN-VG40QU2H943.diplom.local"
              style="padding:6px 10px;border-radius:6px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:13px;min-width:260px;">
       <button type="button" id="evidence-load-btn" style="padding:6px 12px;border-radius:6px;border:none;background:#2563eb;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Показать паспорт</button>
+      <datalist id="evidence-target-list"></datalist>
       <a id="evidence-md-link" href="/api/graph/evidence/svc_sql?format=md" download="evidence_svc_sql.md"
          style="padding:6px 12px;border-radius:6px;background:#334155;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Скачать .md</a>
+      <span id="evidence-mode-hint" style="font-size:11px;color:#64748b;"></span>
     </div>
     <div id="evidence-card-preview" style="display:none;margin-top:12px;padding:14px;border-radius:8px;border:1px solid #1e293b;background:#020617;color:#e2e8f0;font-size:13px;"></div>
   </div>
@@ -1608,7 +1612,7 @@
           color = { background: "#dc2626", border: "#fbbf24" };
           shape = "diamond";
           size = 22;
-        } else if (String(n.id).startsWith("entrypoint:")) {
+        } else if (String(n.id).startsWith("entrypoint:") || String(n.id) === "unauth_net") {
           color = { background: "#f97316", border: "#fed7aa" };
           shape = "triangle";
           size = 20;
@@ -1623,7 +1627,7 @@
         return {
           id: n.id,
           label: n.label,
-          title: `${n.label} (${labels.join(", ") || "ADObject"})`,
+          title: `${n.label} (${labels.join(", ") || "ADObject"})${n.high_value ? " | Tier Zero: ДА" : ""}`,
           shape,
           size,
           color,
@@ -1665,13 +1669,32 @@
         };
       });
 
+    const pairTotals = {};
+    const pairSeen = {};
+    visEdges.forEach(e => {
+      const k = [e.from, e.to].sort().join('||');
+      pairTotals[k] = (pairTotals[k] || 0) + 1;
+    });
+    visEdges.forEach(e => {
+      const k = [e.from, e.to].sort().join('||');
+      const total = pairTotals[k];
+      if (total <= 1) {
+        e.smooth = { enabled: false };
+      } else {
+        const idx = pairSeen[k] || 0;
+        pairSeen[k] = idx + 1;
+        const step = idx - (total - 1) / 2;
+        e.smooth = { enabled: true, type: 'curvedCW', roundness: Number((step * 0.28).toFixed(2)) };
+      }
+    });
+
     const data = {
       nodes: new vis.DataSet(visNodes),
       edges: new vis.DataSet(visEdges),
     };
     const options = {
       edges: {
-        smooth: { type: "dynamic" },
+        smooth: false,
         font: {
           align: "horizontal",
           strokeWidth: 3,
@@ -1680,13 +1703,16 @@
         },
       },
       physics: {
-        stabilization: { iterations: 220 },
+        enabled: true,
+        solver: "barnesHut",
+        stabilization: { enabled: true, iterations: 150, fit: true },
         barnesHut: {
-          gravitationalConstant: -7500,
-          centralGravity: 0.12,
-          springLength: 220,
-          springConstant: 0.03,
-          avoidOverlap: 0.85,
+          gravitationalConstant: -2600,
+          centralGravity: 0.45,
+          springLength: 170,
+          springConstant: 0.04,
+          damping: 0.25,
+          avoidOverlap: 0.8,
         },
       },
       interaction: { hover: true, tooltipDelay: 120 },
@@ -1694,6 +1720,10 @@
 
     if (visNetwork) visNetwork.destroy();
     visNetwork = new vis.Network(vizCanvas, data, options);
+    visNetwork.once("stabilizationIterationsDone", () => {
+      visNetwork.setOptions({ physics: false });
+      visNetwork.fit({ animation: false });
+    });
 
     visNetwork.on("click", params => {
       if (params.nodes.length > 0) {
@@ -2096,9 +2126,101 @@
   }
   if (proofRefreshBtn) proofRefreshBtn.addEventListener("click", loadProofHashes);
   if (proofReveal) proofReveal.addEventListener("change", loadProofHashes);
-  loadProofHashes();
+  let activeScanMode = "authenticated";
+  let proofLoadedOnce = false;
+  let lastDiscoveredHosts = [];
+  const labProofPanel = document.getElementById("lab-proof-panel");
+  const modePill = document.getElementById("graph-mode-pill");
+  const showAuthWrap = document.getElementById("graph-show-auth-wrap");
+  const showAuthToggle = document.getElementById("graph-show-auth-tools");
+  const evTitle = document.getElementById("evidence-card-title");
+  const evHint = document.getElementById("evidence-mode-hint");
+  const evList = document.getElementById("evidence-target-list");
 
-  loadSnapshots().then(loadAllGraphData);
+  function refreshEvidenceTargets(isBlackbox, hosts) {
+    if (!evInput) return;
+    const candidates = [];
+    const seen = new Set();
+    const push = v => {
+      const s = String(v || "").trim();
+      if (s && !seen.has(s)) { seen.add(s); candidates.push(s); }
+    };
+    (hosts || []).forEach(h => {
+      if (h.hostname) push(h.hostname);
+      if (h.ip) push(h.ip);
+    });
+    if (lastTopology && Array.isArray(lastTopology.nodes)) {
+      lastTopology.nodes.forEach(n => {
+        if (!n.label) return;
+        if (isBlackbox || candidates.length < 15) push(n.label);
+      });
+    }
+    if (evList) {
+      evList.innerHTML = candidates.map(c => `<option value="${escHtml(c)}"></option>`).join("");
+    }
+    if (isBlackbox) {
+      if (evTitle) evTitle.textContent = "Evidence Card (паспорт узла):";
+      evInput.placeholder = "WIN-VG40QU2H943.diplom.local или 192.168.10.20";
+      if (evHint) evHint.textContent = "Сетевые связи, открытые службы, MITRE и команды проверки";
+      if (evInput.value.trim() === "svc_sql" || !evInput.value.trim()) {
+        const dc = (hosts || []).find(h => h.is_dc && h.hostname);
+        const fallback = (dc && dc.hostname) || candidates[0] || "";
+        if (fallback) evInput.value = fallback;
+      }
+    } else {
+      if (evTitle) evTitle.textContent = "Evidence Card (объект AD):";
+      evInput.placeholder = "svc_sql или WIN-VG40QU2H943.diplom.local";
+      if (evHint) evHint.textContent = "Связи в графе, находки, CIS/NIST и PowerShell-проверка";
+    }
+    evInput.dispatchEvent(new Event("input"));
+  }
+
+  function applyScanModeUI(mode, hosts) {
+    activeScanMode = mode === "unauthenticated" ? "unauthenticated" : "authenticated";
+    if (Array.isArray(hosts) && hosts.length) lastDiscoveredHosts = hosts;
+    const isBlackbox = activeScanMode === "unauthenticated";
+    const forceShowAuth = !!(showAuthToggle && showAuthToggle.checked);
+
+    if (modePill) {
+      modePill.textContent = isBlackbox ? "Blackbox (без учётных данных)" : "Authenticated (полный аудит AD)";
+      modePill.style.color = isBlackbox ? "#22d3ee" : "#818cf8";
+      modePill.style.borderColor = isBlackbox ? "#0e7490" : "#4338ca";
+    }
+    if (showAuthWrap) showAuthWrap.style.display = isBlackbox ? "inline-flex" : "none";
+
+    const showLabProof = !isBlackbox || forceShowAuth;
+    if (labProofPanel) labProofPanel.style.display = showLabProof ? "" : "none";
+    if (showLabProof && !proofLoadedOnce) {
+      proofLoadedOnce = true;
+      loadProofHashes();
+    }
+    refreshEvidenceTargets(isBlackbox, lastDiscoveredHosts);
+  }
+  window.applyScanModeUI = applyScanModeUI;
+
+  if (showAuthToggle) {
+    showAuthToggle.addEventListener("change", () => applyScanModeUI(activeScanMode, lastDiscoveredHosts));
+  }
+
+  (async function initModeAwarePanels() {
+    let mode = "authenticated";
+    let hosts = [];
+    try {
+      const [cRes, rRes] = await Promise.all([fetch("/api/config"), fetch("/api/results")]);
+      if (cRes.ok) {
+        const cfg = await cRes.json();
+        mode = cfg.scan_mode || mode;
+      }
+      if (rRes.ok) {
+        const r = await rRes.json();
+        if (r.scan_mode) mode = r.scan_mode;
+        if (Array.isArray(r.discovered_hosts)) hosts = r.discovered_hosts;
+      }
+    } catch (_) {}
+    await loadSnapshots();
+    await loadAllGraphData();
+    applyScanModeUI(mode, hosts);
+  })();
 })();
 </script>
 

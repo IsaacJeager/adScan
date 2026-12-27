@@ -306,21 +306,31 @@ def compute_blast_radius(
             continue
         tz_pct = round(len(reachable_tz) / tz_total * 100.0, 1)
         domain_pct = round(reachable_total / total_non_self * 100.0, 1)
-        vector_weight = sum(
-            BASE_EDGE_WEIGHT.get(v, 1.0) * EDGE_EXPLOITABILITY.get(v, 1.0)
-            for v in risk_vectors
-        )
-        is_unauth_entry = src_id.startswith("entrypoint:")
-        entry_mult = 1.4 if is_unauth_entry else 1.0
-        unauth_foothold_bonus = 2.0 if (is_unauth_entry and reachable_total > 0) else 0.0
-        impact_score = round(
-            min(
+        if risk_vectors and all(v in EXPOSURE_BASE_SCORE for v in risk_vectors):
+            is_unauth_entry = src_id.startswith("entrypoint:") or src_id == "unauth_net"
+            entry_mult = 1.0
+            unauth_foothold_bonus = 0.0
+            vector_weight = sum(EXPOSURE_BASE_SCORE[v] for v in risk_vectors)
+            max_exp = max(EXPOSURE_BASE_SCORE[v] for v in risk_vectors)
+            breadth_bonus = min(0.8, 0.2 * max(len(risk_vectors) - 1, 0))
+            raw_impact = min(6.9, max_exp + breadth_bonus)
+        else:
+            vector_weight = sum(
+                BASE_EDGE_WEIGHT.get(v, 1.0) * EDGE_EXPLOITABILITY.get(v, 1.0)
+                for v in risk_vectors
+            )
+            is_unauth_entry = src_id.startswith("entrypoint:")
+            entry_mult = 1.4 if is_unauth_entry else 1.0
+            unauth_foothold_bonus = 2.0 if (is_unauth_entry and reachable_total > 0) else 0.0
+            raw_impact = min(
                 10.0,
                 len(reachable_tz) * 3.0
                 + vector_weight * entry_mult
                 + unauth_foothold_bonus
                 + domain_pct * 0.05,
-            ),
+            )
+        impact_score = round(
+            raw_impact,
             2,
         )
 
