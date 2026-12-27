@@ -732,7 +732,7 @@ def export_html_report(max_hops: int = 6) -> str:
                 f"<td><b>{s['efficiency_ratio']}</b></td>"
                 f"<td>-{s['paths_eliminated']} / ост. {s['paths_remaining']} ({s['cumulative_reduction_pct']}%)</td>"
                 f"<td><b>{s['projected_security_score']} / 100</b></td>"
-                f"<td><code>{html.escape(str(s.get('remediation', '')))}</code></td>"
+                f"<td><code>{html.escape(str(s.get('remediation', '')).replace('<user>', str(s['to_node']) if s['relation'] == 'CAN_ASREP_ROAST' else str(s['from_node'])).replace('<group>', str(s['to_node'])))}</code></td>"
                 "</tr>"
             )
 
@@ -762,7 +762,7 @@ def export_html_report(max_hops: int = 6) -> str:
             f"<div class='kpi'><div>Путей к Tier Zero</div><div class='val'>{plan['initial_paths']} &rarr; {plan['remaining_paths']}</div></div>"
             f"<div class='kpi'><div>Прогноз Score</div><div class='val' style='color:#16a34a;'>{plan['initial_security_score']} &rarr; {plan['projected_security_score']}</div></div>"
             f"<div class='kpi'><div>P<sub>T0</sub> (Noisy-OR)</div><div class='val'>{p_init} &rarr; {p_proj}</div></div>"
-            f"<div class='kpi'><div>Greedy / Min-Cut (&rho;)</div><div class='val'>{plan['total_operational_cost']} / {plan.get('exact_min_cut_cost')} ({rho_txt})</div></div>"
+            f"<div class='kpi'><div>Greedy / Min-Cut</div><div class='val'>{plan['total_operational_cost']} / {plan.get('exact_min_cut_cost')}</div><div style='font-size:12px;color:#475569;margin-top:2px;'>&rho; = {rho_txt}</div></div>"
             "</div>"
             "<div style='margin:0 0 14px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:12px;color:#334155;'>"
             "<b>Математическая модель оптимизации:</b> "
@@ -796,7 +796,7 @@ def export_html_report(max_hops: int = 6) -> str:
   th {{ background: #f1f5f9; }}
   code {{ background: #f1f5f9; padding: 2px 4px; border-radius: 4px; font-size: 12px; word-break: break-word; }}
   .print-btn {{ float: right; padding: 8px 14px; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; }}
-  @media print {{ .print-btn {{ display: none; }} body {{ margin: 12px; }} }}
+  @media print {{ .print-btn {{ display: none; }} body {{ margin: 12px; }} tr, .kpi-grid {{ break-inside: avoid; page-break-inside: avoid; }} h2 {{ break-after: avoid; page-break-after: avoid; }} thead {{ display: table-header-group; }} }}
 </style>
 </head>
 <body>

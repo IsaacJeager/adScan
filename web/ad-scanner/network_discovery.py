@@ -31,7 +31,10 @@ AD_PORTS = {
     53: "DNS",
     88: "Kerberos",
     389: "LDAP",
+    80: "HTTP",
     445: "SMB",
+    3389: "RDP",
+    5985: "WinRM-HTTP",
     636: "LDAPS",
     3268: "Global Catalog",
 }
@@ -531,7 +534,7 @@ def verify_dc_ip(
 
     # Предварительно определяем открытые порты AD на хосте
     open_ports = []
-    for p in [53, 88, 389, 445, 636, 3268]:
+    for p in [53, 80, 88, 389, 445, 636, 3268, 3389, 5985]:
         if check_port(target_ip, p, timeout=0.8):
             open_ports.append(p)
 

@@ -825,6 +825,21 @@ def run_scanner(target: Optional[TargetConfig] = None) -> ScanResult:
             result.status = "error"
             result.error = disc_info.get("error", f"Не удалось автоматически обнаружить контроллер домена для '{active_scope}'.")
             return result
+    elif result.scan_mode == "unauthenticated" and active_scope:
+        # В режиме Blackbox всегда собираем список хостов и открытых портов в целевой области
+        log.info("Blackbox: запуск обнаружения хостов и портов для '%s'...", active_scope)
+        try:
+            disc_info = auto_discover_target(active_scope, use_mock=cfg.use_mock)
+            hosts = list(disc_info.get("discovered_hosts") or [])
+            if not hosts and disc_info.get("dc_ip"):
+                hosts.append({
+                    "ip": disc_info["dc_ip"],
+                    "hostname": disc_info.get("dc_hostname") or disc_info.get("dns_hostname") or disc_info["dc_ip"],
+                    "open_ports": disc_info.get("open_ports") or [],
+                })
+            result.discovered_hosts = hosts
+        except Exception as exc:
+            log.warning("Blackbox discovery завершился с предупреждением: %s", exc)
 
     dc_ip = cfg.dc_ip
     result.target_dc = dc_ip
