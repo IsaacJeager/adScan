@@ -244,6 +244,20 @@ def _build_blackbox_graph_payload(
                     "isTierZero": host_ip == dc_ip,
                 }
             _add_edge(unauth_id, target_id, "SMBV1_ENABLED")
+        elif "potential cve" in vuln or "service version disclosure" in vuln:
+            raw_host = uname.split("@", 1)[1] if "@" in uname else dc_ip
+            host_ip = raw_host.split(":", 1)[0]
+            target_id = dc_node_id if host_ip == dc_ip else f"host:{host_ip}"
+            if target_id not in nodes_by_id:
+                nodes_by_id[target_id] = {
+                    "id": target_id,
+                    "label": host_ip,
+                    "kind": "Computer",
+                    "domain": domain,
+                    "isTierZero": host_ip == dc_ip,
+                }
+            edge_type = "POTENTIAL_SERVICE_CVE" if "potential cve" in vuln else "SERVICE_VERSION_DISCLOSURE"
+            _add_edge(unauth_id, target_id, edge_type)
         elif "tomcat" in vuln:
             host_ip = uname.split("@", 1)[1] if "@" in uname else dc_ip
             target_id = dc_node_id if host_ip == dc_ip else f"host:{host_ip}"

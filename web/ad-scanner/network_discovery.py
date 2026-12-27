@@ -36,6 +36,11 @@ AD_PORTS = {
     3389: "RDP",
     5985: "WinRM-HTTP",
     8080: "HTTP-Alt (Tomcat)",
+    22: "SSH",
+    443: "HTTPS",
+    7001: "WebLogic-HTTP",
+    7002: "WebLogic-HTTPS",
+    8443: "HTTPS-Alt",
     636: "LDAPS",
     3268: "Global Catalog",
 }
@@ -869,7 +874,7 @@ def scan_subnet_for_member_hosts(
     cidr: str,
     exclude_ips: Optional[List[str]] = None,
     timeout: float = 0.35,
-    max_workers: int = 32,
+    max_workers: int = 12,
 ) -> List[Dict[str, Any]]:
     """
     Пассивное обнаружение доменных рабочих станций и серверов (не DC) в подсети CIDR
@@ -889,7 +894,7 @@ def scan_subnet_for_member_hosts(
     if len(hosts_iter) > 1024:
         hosts_iter = hosts_iter[:1024]
 
-    probe_ports = [445, 5985, 3389, 80, 8080]
+    probe_ports = [445, 5985, 3389, 80, 8080, 443, 8443, 7001, 7002, 22]
 
     def _probe_host(ip: str) -> Optional[Dict[str, Any]]:
         open_p = [port for port in probe_ports if check_port(ip, port, timeout=timeout)]

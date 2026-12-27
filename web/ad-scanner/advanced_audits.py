@@ -1164,6 +1164,94 @@ def _audit_tomcat_passive(hosts: List[str], result, Finding):
                     )
 
 
+
+
+def _audit_service_fingerprints_passive(discovered_hosts: List[Dict[str, Any]], result, Finding):
+    """Пассивная идентификация ПО/версий (CPE) и сверка с офлайн-базой data/service_advisories.json."""
+    from service_fingerprint import (
+        BANNER_PORTS,
+        HTTP_PORTS,
+        fingerprint_host_services,
+        load_advisories,
+        match_advisories,
+    )
+
+    advisories = load_advisories()
+    relevant_ports = HTTP_PORTS | BANNER_PORTS
+
+    for host in discovered_hosts or []:
+        ip = host.get("ip")
+        open_ports = [int(p) for p in (host.get("open_ports") or []) if int(p) in relevant_ports]
+        if not ip or not open_ports:
+            continue
+
+        for fp in fingerprint_host_services(ip, open_ports):
+            vendor = fp.get("vendor", "")
+            product = fp.get("product", "")
+            ver = fp.get("version", "")
+            port = fp.get("port")
+            cpe = fp.get("cpe", "")
+            matched = match_advisories(vendor, product, ver, advisories)
+
+            if matched:
+                for adv in matched:
+                    cve_id = adv.get("cve_id", "ADVISORY")
+                    sev = str(adv.get("severity") or "medium").lower()
+                    if sev not in {"critical", "high", "medium", "low", "info"}:
+                        sev = "medium"
+                    result.add_finding(
+                        Finding(
+                            username=f"Service@{ip}:{port}",
+                            display_name=f"{vendor.title()} {product} {ver} ({ip}:{port})",
+                            status="vulnerable",
+                            vulnerability=f"Potential CVE {cve_id} ({product} {ver}, unverified)",
+                            severity=sev,
+                            description=(
+                                f"Обнаружен сервис {vendor} {product} {ver} (CPE: {cpe}). "
+                                f"Совпадение по номеру версии с бюллетенем {cve_id}: {adv.get('summary', '')} "
+                                f"Статус проверки: version-only (unverified — возможны бэкпортированные патчи). "
+                                f"Evidence: {fp.get('source')}, match='{fp.get('matched_text')}', Server='{fp.get('server_header')}'."
+                            ),
+                            remediation=adv.get("remediation") or "Проверить патч-уровень и обновить сервис по бюллетеню вендора.",
+                            category="network",
+                        )
+                    )
+            elif ver and not (product == "tomcat" and port == 8080):
+                # Tomcat 8080 уже отражается отдельной находкой _audit_tomcat_passive
+                result.add_finding(
+                    Finding(
+                        username=f"Service@{ip}:{port}",
+                        display_name=f"{vendor.title()} {product} {ver} ({ip}:{port})",
+                        status="vulnerable",
+                        vulnerability=f"Service Version Disclosure ({product} {ver}, T1592.002)",
+                        severity="low",
+                        description=(
+                            f"На узле {ip}:{port} раскрывается версия сервиса {vendor} {product} {ver} (CPE: {cpe}, "
+                            f"MITRE ATT&CK T1592.002). Совпадений в локальной базе data/service_advisories.json нет. "
+                            f"Evidence: {fp.get('source')}, match='{fp.get('matched_text')}', Server='{fp.get('server_header')}'."
+                        ),
+                        remediation="Скрыть заголовок Server/баннер версии, ограничить сетевой доступ и сверить версию с бюллетенями вендора.",
+                        category="network",
+                    )
+                )
+            elif product != "tomcat":
+                result.add_finding(
+                    Finding(
+                        username=f"Service@{ip}:{port}",
+                        display_name=f"{vendor.title()} {product} ({ip}:{port})",
+                        status="safe",
+                        vulnerability=None,
+                        severity="info",
+                        description=(
+                            f"Обнаружен сервис {vendor} {product} на {ip}:{port}; точная версия скрыта. "
+                            f"Evidence: {fp.get('source')}, Server='{fp.get('server_header')}'."
+                        ),
+                        remediation="Поддерживать актуальные обновления и ограничить доступ к порту правилами межсетевого экрана.",
+                        category="network",
+                    )
+                )
+
+
 def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = ""):
     """
     Набор пассивных (read-only) проверок конфигурации AD для режима Blackbox
@@ -1199,3 +1287,6 @@ def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = 
     tomcat_hosts = [h["ip"] for h in (getattr(result, "discovered_hosts", []) or []) if h.get("ip") and 8080 in (h.get("open_ports") or [])]
     if tomcat_hosts:
         _audit_tomcat_passive(tomcat_hosts, result, Finding)
+
+    # 7. Пассивный фингерпринтинг прочих веб-/баннерных сервисов и сверка с data/service_advisories.json
+    _audit_service_fingerprints_passive(getattr(result, 'discovered_hosts', []) or [], result, Finding)

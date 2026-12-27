@@ -41,6 +41,16 @@ MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
         "mitre_name": "Adversary-in-the-Middle: SMB Signing Not Required (NTLM Relay)",
         "remediation": "Включить GPO: Microsoft network server: Digitally sign communications (always) = Enabled.",
     },
+    "SERVICE_VERSION_DISCLOSURE": {
+        "mitre_id": "T1592.002",
+        "mitre_name": "Gather Victim Host Information: Software Version Disclosure",
+        "remediation": "Отключить вывод версии в HTTP-заголовках/баннерах (ServerTokens, showServerInfo='false') и контролировать доступ к порту.",
+    },
+    "POTENTIAL_SERVICE_CVE": {
+        "mitre_id": "T1190",
+        "mitre_name": "Exploit Public-Facing Application: Potential Version-Matched Vulnerability",
+        "remediation": "Подтвердить применимость CVE с учётом бэкпортированных патчей и обновить ПО по официальному бюллетеню вендора.",
+    },
     "OUTDATED_TOMCAT": {
         "mitre_id": "T1592.002",
         "mitre_name": "Gather Victim Host Information: Legacy Apache Tomcat / Version Disclosure",
@@ -1444,3 +1454,27 @@ def sync_password_reuse_edges() -> dict:
         "edges_created": len(created_edges),
         "edges": created_edges,
     }
+
+
+from fastapi import Request
+
+
+@router.post("/import-web-findings")
+async def import_web_findings(request: Request, source: str = "external-jsonl") -> dict:
+    """
+    Импортирует уже сформированный JSONL-отчёт внешнего веб-сканера (например, сохранённый экспорт nuclei)
+    без его запуска из приложения.
+    """
+    from datetime import datetime, timezone
+    from service_fingerprint import parse_external_jsonl_findings
+
+    raw_bytes = await request.body()
+    raw_text = raw_bytes.decode("utf-8", errors="ignore")
+    parsed = parse_external_jsonl_findings(raw_text, source_name=source)
+    parsed["imported_at"] = datetime.now(timezone.utc).isoformat()
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    out_path = DATA_DIR / "latest_web_findings.json"
+    out_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+    parsed["saved_to"] = str(out_path.name)
+    return parsed
