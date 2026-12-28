@@ -157,12 +157,12 @@
       </div>
     </div>
 
-    <!-- BBOT-style Live Discovery Graph рядом с Progress Bar (неоновые узлы расцветают от родителя в реальном времени) -->
+    <!-- Интерактивный Live Discovery Graph рядом с Progress Bar -->
     <section id="liveDiscoveryPanel" class="hidden border border-indigo-900/60 rounded-xl overflow-hidden shadow-2xl" style="background:radial-gradient(circle at 35% 35%, #0c1428 0%, #03060f 100%);">
       <div class="px-4 py-2.5 border-b border-slate-800/90 bg-slate-950/80 flex items-center justify-between gap-3 flex-wrap">
         <div class="flex items-center gap-2.5 flex-wrap">
           <span id="livePulseDot" class="w-2.5 h-2.5 rounded-full bg-fuchsia-400 animate-pulse" style="box-shadow:0 0 10px #e879f9;"></span>
-          <span class="text-xs font-semibold text-white tracking-wide">Live Discovery Graph <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-fuchsia-950/70 text-fuchsia-300 border border-fuchsia-800/60 ml-1">BBOT-style</span></span>
+          <span class="text-xs font-semibold text-white tracking-wide">Live Discovery Graph</span>
           <span id="liveStatsBadges" class="text-[11px] font-mono text-cyan-300">Хосты: 0 · Порты: 0 · Объекты: 0</span>
         </div>
         <div class="flex items-center gap-2 flex-wrap text-[11px]">
@@ -172,6 +172,7 @@
           <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-blue-500" style="box-shadow:0 0 6px #3b82f6;"></span>DNS</span>
           <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-sky-400" style="box-shadow:0 0 6px #38bdf8;"></span>PORT</span>
           <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-amber-400" style="box-shadow:0 0 6px #fbbf24;"></span>FINDING</span>
+          <button type="button" id="liveOpenReportBtn" class="hidden px-2.5 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition">Открыть отчёт с уязвимостями &rarr;</button>
           <button type="button" id="livePhysicsToggleBtn" onclick="toggleLivePhysics()" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">Пауза физики</button>
           <button type="button" onclick="fitLiveDiscoveryGraph()" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">Масштаб</button>
           <a href="http://127.0.0.1:7474" target="_blank" class="px-2 py-0.5 rounded bg-indigo-950/70 hover:bg-indigo-900/70 text-indigo-300 border border-indigo-800 font-mono">Neo4j</a>
@@ -1087,7 +1088,7 @@
     }
     window.openLogViewer = openLogViewer;
 
-    // --- BBOT-style Live Discovery Graph (рядом с прогресс-баром во время сканирования) ---
+    // --- Live Discovery Graph (рядом с прогресс-баром во время сканирования) ---
     let liveNet = null;
     let liveNodesDS = null;
     let liveEdgesDS = null;
@@ -1132,6 +1133,7 @@
       }
       livePhysicsEnabled = true;
       if ($('livePhysicsToggleBtn')) $('livePhysicsToggleBtn').textContent = 'Пауза физики';
+      if ($('liveOpenReportBtn')) $('liveOpenReportBtn').classList.add('hidden');
       liveNodeIdsSeen = new Set();
       if (liveNet) { liveNet.destroy(); liveNet = null; }
       liveNodesDS = null;
@@ -1142,7 +1144,7 @@
 
     function styleLiveNode(n) {
       const k = n.kind || 'Host';
-      // Неоновая палитра BBOT: круглые светящиеся сферы с ореолом
+      // Неоновая палитра: круглые светящиеся сферы с ореолом
       let bg = '#06b6d4', border = '#67e8f9', glow = 'rgba(34,211,238,0.65)', size = 18;
       if (k === 'Scope') {
         bg = '#9333ea'; border = '#e879f9'; glow = 'rgba(192,132,252,0.85)'; size = 26;
@@ -1258,7 +1260,7 @@
           });
           styledNodes.forEach(n => liveNodeIdsSeen.add(n.id));
         } else {
-          // Спавним новые узлы рядом с родителем (эффект расходящихся кластеров BBOT)
+          // Спавним новые узлы рядом с родителем (эффект расходящихся кластеров)
           const existingPos = liveNet.getPositions();
           const newUpdates = [];
           let addedNew = false;
@@ -2112,7 +2114,8 @@
         await loadConfig();
 
         if (pollInterval) clearInterval(pollInterval);
-        pollInterval = setInterval(pollScanStatus, 1000);
+        setTimeout(pollScanStatus, 250);
+        pollInterval = setInterval(pollScanStatus, 800);
       } catch (err) {
         setLoading(false);
         showStatusAlert('error', 'Ошибка инициализации', err.message);
@@ -2134,11 +2137,25 @@
           pollInterval = null;
           setLoading(false);
           await loadScansList();
-          if (status.scan_id) {
-            await openScan(status.scan_id, 'report');
+
+          let durText = '';
+          if (status.started_at && status.finished_at) {
+            const ms = Math.max(0, new Date(status.finished_at) - new Date(status.started_at));
+            durText = ms < 1000 ? `${(ms / 1000).toFixed(2)} с` : `${(ms / 1000).toFixed(1)} с`;
           }
-          const vulnCount = window.activeScanData ? window.activeScanData.vulnerable : 0;
-          showStatusAlert('done', 'Аудит завершен', `Найдено уязвимостей: ${vulnCount}.`, new Date(status.finished_at).toLocaleTimeString(), status.log_file || '');
+          const openBtn = $('liveOpenReportBtn');
+          if (openBtn && status.scan_id) {
+            openBtn.classList.remove('hidden');
+            openBtn.onclick = () => openScan(status.scan_id, 'report');
+          }
+          const idShort = status.scan_id ? `#${String(status.scan_id).slice(0, 8)}` : '';
+          showStatusAlert(
+            'done',
+            'Аудит завершён (свежий прогон)',
+            `Скан ${idShort}${durText ? ` выполнен за ${durText}` : ''}. Нажмите «Открыть отчёт с уязвимостями» или выберите его в таблице ниже.`,
+            new Date(status.finished_at).toLocaleTimeString(),
+            status.log_file || ''
+          );
         } else if (status.status === 'error') {
           clearInterval(pollInterval);
           pollInterval = null;
