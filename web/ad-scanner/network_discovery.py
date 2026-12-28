@@ -782,7 +782,11 @@ def auto_discover_target(target_scope: str, use_mock: bool = False) -> Dict[str,
         "method": discovery_method,
         "discovered_hosts": (
             [verified_dc]
-            + scan_subnet_for_member_hosts(target_scope, exclude_ips=[verified_dc["ip"]])
+            + scan_subnet_for_member_hosts(
+                target_scope,
+                exclude_ips=[verified_dc["ip"]],
+                dns_server=verified_dc["ip"],
+            )
             if "/" in target_scope
             else [verified_dc]
         ),
@@ -870,15 +874,47 @@ def check_smb_signing(host: str, port: int = 445, timeout: float = 1.2) -> Dict[
     return res
 
 
+def resolve_hostname_via_dns_ptr(
+    ip: str,
+    dns_server: Optional[str] = None,
+    timeout: float = 1.5,
+) -> str:
+    """
+    Выполняет обратный DNS PTR-запрос для IP-адреса напрямую к указанному DNS-серверу (например, DC:53).
+    Возвращает FQDN без завершающей точки или пустую строку, если PTR-запись отсутствует.
+    """
+    ip = (ip or "").strip()
+    if not ip:
+        return ""
+    try:
+        custom_resolver = dns.resolver.Resolver(configure=not bool(dns_server))
+        if dns_server:
+            custom_resolver.nameservers = [dns_server]
+        custom_resolver.timeout = timeout
+        custom_resolver.lifetime = timeout + 0.5
+        rev_name = dns.reversename.from_address(ip)
+        answers = custom_resolver.resolve(rev_name, "PTR")
+        for r in answers:
+            fqdn = r.target.to_text().rstrip(".").strip()
+            if fqdn and fqdn != ip:
+                return fqdn
+    except Exception as e:
+        log.debug("DNS PTR запрос для %s через %s не вернул имя: %s", ip, dns_server or "system", e)
+    return ""
+
+
 def scan_subnet_for_member_hosts(
     cidr: str,
     exclude_ips: Optional[List[str]] = None,
     timeout: float = 0.35,
     max_workers: int = 12,
+    dns_server: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Пассивное обнаружение доменных рабочих станций и серверов (не DC) в подсети CIDR
-    по характерным портам Windows (445, 5985, 3389, 80).
+    по характерным портам (445, 5985, 3389, 80, 8080, 443, 8443, 7001, 7002, 22).
+    Если передан dns_server (IP контроллера домена), дополнительно выполняется обратный DNS PTR-резолв
+    и (при отсутствии PTR и открытом порту 445) пассивный SMB2 NTLMSSP-опрос имени хоста.
     """
     import ipaddress
     from concurrent.futures import ThreadPoolExecutor
@@ -900,11 +936,31 @@ def scan_subnet_for_member_hosts(
         open_p = [port for port in probe_ports if check_port(ip, port, timeout=timeout)]
         if not open_p:
             return None
+
+        hostname = ip
+        domain = ""
+        if dns_server:
+            ptr_name = resolve_hostname_via_dns_ptr(ip, dns_server=dns_server, timeout=1.2)
+            if ptr_name:
+                hostname = ptr_name
+                parts = ptr_name.split(".")
+                if len(parts) >= 2:
+                    domain = ".".join(parts[1:]).lower()
+            elif 445 in open_p:
+                smb_info = query_dc_info_via_smb(ip, timeout=1.5)
+                if smb_info:
+                    smb_host = str(smb_info.get("hostname") or "").strip()
+                    smb_dom = str(smb_info.get("domain") or "").strip().lower()
+                    if smb_host and smb_host != ip:
+                        hostname = smb_host
+                    if smb_dom:
+                        domain = smb_dom
+
         return {
             "ip": ip,
-            "hostname": ip,
-            "domain": "",
-            "search_base": "",
+            "hostname": hostname,
+            "domain": domain,
+            "search_base": domain_to_dn(domain) if domain else "",
             "is_dc": False,
             "open_ports": sorted(open_p),
             "services": [AD_PORTS.get(port, str(port)) for port in sorted(open_p)],

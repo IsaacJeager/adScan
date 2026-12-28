@@ -18,6 +18,11 @@ from graph.risk_engine import compute_optimal_remediation_plan
 router = APIRouter(prefix="/api/graph", tags=["graph"])
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
+NON_SNAPSHOT_JSON_FILES = {
+    "latest_inventory.json",
+    "service_advisories.json",
+    "latest_web_findings.json",
+}
 
 # Справочник MITRE ATT&CK и безопасных рекомендаций для администратора
 MITRE_REMEDIATION: Dict[str, Dict[str, str]] = {
@@ -303,7 +308,11 @@ def _security_score(paths: List[Dict[str, Any]], total_risk_edges: int) -> int:
 def list_snapshots() -> dict:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     files = sorted(
-        [p.name for p in [f for f in DATA_DIR.glob("*.json") if f.name != "latest_inventory.json"] if p.is_file()],
+        [
+            p.name
+            for p in DATA_DIR.glob("*.json")
+            if p.name not in NON_SNAPSHOT_JSON_FILES and p.is_file()
+        ],
         key=lambda name: (DATA_DIR / name).stat().st_mtime,
         reverse=True,
     )
@@ -343,88 +352,96 @@ def ingest_graph(req: IngestRequest) -> dict:
 
 @router.get("/paths")
 def get_attack_paths(max_hops: int = 6, limit: int = 25, include_tier_zero_sources: bool = False) -> dict:
-    adcs_src_filter = (
-        "AND NOT coalesce(src.id, '') STARTS WITH 'adcs_template:' "
-        "AND NOT coalesce(src.object_id, '') STARTS WITH 'adcs_template:' "
-        "AND NOT coalesce(src.name, '') STARTS WITH 'ADCS:'"
-    )
-    tz_filter = (
-        adcs_src_filter
-        if include_tier_zero_sources
-        else f"AND coalesce(src.high_value, false) = false {adcs_src_filter}"
-    )
-    query = f"""
-    MATCH p = shortestPath(
-      (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {{high_value: true}})
-    )
-    WHERE src <> dst {tz_filter} AND length(p) <= $max_hops
-    RETURN src.name AS source,
-           dst.name AS target,
-           length(p) AS hops,
-           [n IN nodes(p) | n.name] AS nodes,
-           [r IN relationships(p) | r.type] AS edges,
-           reduce(w = 0.0, r IN relationships(p) | w + coalesce(r.weight, 1.0)) AS risk_score
-    ORDER BY risk_score DESC, hops ASC
-    LIMIT $limit
-    """
-    client = _client()
-    try:
-        with client.driver.session() as session:
-            paths = session.run(query, max_hops=max_hops, limit=limit).data()
-    finally:
-        client.close()
+    from graph.risk_engine import compute_paths_from_topology, score_attack_path
 
-    from graph.risk_engine import score_attack_path
+    topo = get_graph_topology(limit_nodes=500)
+    nodes = topo.get("nodes", [])
+    edges = topo.get("edges", [])
 
-    for p in paths:
+    if include_tier_zero_sources:
+        # Включаем Tier Zero как потенциальные источники при явном запросе
+        raw_nodes = [{**n, "high_value": n.get("high_value", False)} for n in nodes]
+        paths = compute_paths_from_topology(raw_nodes, edges, max_hops=max_hops)
+    else:
+        paths = compute_paths_from_topology(nodes, edges, max_hops=max_hops)
+
+    # Исключаем служебные ADCS-шаблоны как источники путей (согласовано с Optimal Remediation Plan)
+    filtered = [
+        p for p in paths
+        if not str((p.get("nodes") or [""])[0]).startswith("ADCS:")
+    ]
+
+    enriched = []
+    for p in filtered:
+        edge_list = p.get("edges", [])
         mitre_tags = []
-        for edge_type in p.get("edges", []):
+        for edge_type in edge_list:
             info = MITRE_REMEDIATION.get(edge_type)
             if info and info["mitre_id"] not in mitre_tags:
                 mitre_tags.append(info["mitre_id"])
-        p["mitre_techniques"] = mitre_tags
-        scored = score_attack_path(p.get("edges", []), source_name=p.get("source", ""), hops=p.get("hops"))
-        p["weighted_risk"] = scored["weighted_risk"]
-        p["severity"] = scored["severity"]
-        p["risk_formula"] = scored.get("risk_formula", "")
-        p["cvss_score"] = scored.get("cvss_score")
-        p["cvss_vector"] = scored.get("cvss_vector", "")
-        p["cvss_severity"] = scored.get("cvss_severity", "")
+        scored = score_attack_path(edge_list, source_name=p.get("source", ""), hops=p.get("hops"))
+        enriched.append(
+            {
+                **p,
+                "risk_score": scored["weighted_risk"],
+                "mitre_techniques": mitre_tags,
+                "weighted_risk": scored["weighted_risk"],
+                "severity": scored["severity"],
+                "risk_formula": scored.get("risk_formula", ""),
+                "cvss_score": scored.get("cvss_score"),
+                "cvss_vector": scored.get("cvss_vector", ""),
+                "cvss_severity": scored.get("cvss_severity", ""),
+            }
+        )
 
-    paths.sort(key=lambda x: (-x.get("weighted_risk", 0), x.get("hops", 99)))
-    return {"count": len(paths), "paths": paths}
+    enriched.sort(key=lambda x: (-x.get("weighted_risk", 0), x.get("hops", 99), x.get("source", "")))
+    return {"count": len(enriched), "paths": enriched[:limit]}
 
 
 @router.get("/chokepoints")
 def get_chokepoints(max_hops: int = 6, limit: int = 10) -> dict:
     """
     Находит узкие горлышки (рёбра и промежуточные узлы), через которые проходит
-    наибольшее количество путей эскалации к Tier Zero.
+    наибольшее количество путей эскалации к Tier Zero (с учётом параллельных рёбер).
     """
-    query = """
-    MATCH p = shortestPath(
-      (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {high_value: true})
-    )
-    WHERE src <> dst AND coalesce(src.high_value, false) = false AND length(p) <= $max_hops
-    UNWIND relationships(p) AS r
-    WITH startNode(r).name AS from_node,
-         r.type AS relation,
-         endNode(r).name AS to_node,
-         count(*) AS paths_through,
-         avg(coalesce(r.weight, 1.0)) AS weight
-    RETURN from_node, relation, to_node, paths_through, weight
-    ORDER BY paths_through DESC, weight DESC
-    LIMIT $limit
-    """
-    client = _client()
-    try:
-        with client.driver.session() as session:
-            rows = session.run(query, max_hops=max_hops, limit=limit).data()
-    finally:
-        client.close()
+    from graph.risk_engine import compute_paths_from_topology
+
+    topo = get_graph_topology(limit_nodes=500)
+    nodes = topo.get("nodes", [])
+    edges = topo.get("edges", [])
+    paths = [
+        p for p in compute_paths_from_topology(nodes, edges, max_hops=max_hops)
+        if not str((p.get("nodes") or [""])[0]).startswith("ADCS:")
+    ]
+
+    node_label = {n["id"]: n.get("label", n["id"]) for n in nodes}
+    edge_weights: Dict[tuple[str, str, str], float] = {}
+    for e in edges:
+        key = (node_label.get(e["from_id"], e["from_id"]), str(e.get("relation", "")), node_label.get(e["to_id"], e["to_id"]))
+        edge_weights[key] = max(edge_weights.get(key, 0.0), float(e.get("weight", 1.0) or 1.0))
+
+    counts: Dict[tuple[str, str, str], int] = {}
+    for pt in paths:
+        p_nodes = pt.get("nodes") or []
+        p_edges = pt.get("edges") or []
+        for u, rel, v in zip(p_nodes, p_edges, p_nodes[1:]):
+            key = (str(u), str(rel), str(v))
+            counts[key] = counts.get(key, 0) + 1
+
+    rows = [
+        {
+            "from_node": k[0],
+            "relation": k[1],
+            "to_node": k[2],
+            "paths_through": cnt,
+            "weight": edge_weights.get(k, 1.0),
+        }
+        for k, cnt in counts.items()
+    ]
+    rows.sort(key=lambda r: (-r["paths_through"], -r["weight"], r["from_node"], r["relation"]))
 
     enriched = []
-    for row in rows:
+    for row in rows[:limit]:
         meta = MITRE_REMEDIATION.get(row["relation"], {})
         enriched.append(
             {
@@ -439,44 +456,26 @@ def get_chokepoints(max_hops: int = 6, limit: int = 10) -> dict:
 
 @router.get("/metrics")
 def get_graph_metrics(max_hops: int = 6) -> dict:
-    client = _client()
-    try:
-        with client.driver.session() as session:
-            node_stats = session.run(
-                """
-                MATCH (n:ADObject)
-                RETURN count(n) AS total_nodes,
-                       sum(CASE WHEN n.high_value THEN 1 ELSE 0 END) AS tier_zero_nodes
-                """
-            ).single()
-            edge_rows = session.run(
-                """
-                MATCH ()-[r:ATTACK_EDGE]->()
-                RETURN r.type AS type, count(r) AS cnt
-                """
-            ).data()
-            paths = session.run(
-                """
-                MATCH p = shortestPath(
-                  (src:ADObject)-[:ATTACK_EDGE*1..6]->(dst:ADObject {high_value: true})
-                )
-                WHERE src <> dst AND coalesce(src.high_value, false) = false AND length(p) <= $max_hops
-                RETURN reduce(w = 0.0, r IN relationships(p) | w + coalesce(r.weight, 1.0)) AS risk_score
-                """,
-                max_hops=max_hops,
-            ).data()
-    finally:
-        client.close()
+    topo = get_graph_topology(limit_nodes=500)
+    nodes = topo.get("nodes", [])
+    edges = topo.get("edges", [])
 
-    edges_by_type = {r["type"]: r["cnt"] for r in edge_rows}
-    risk_edges = sum(cnt for t, cnt in edges_by_type.items() if t != "MEMBER_OF")
+    total_nodes = len(nodes)
+    tier_zero_nodes = sum(1 for n in nodes if n.get("high_value"))
+    edges_by_type: Dict[str, int] = {}
+    for e in edges:
+        rel = str(e.get("relation", ""))
+        edges_by_type[rel] = edges_by_type.get(rel, 0) + 1
+
+    ignored_risk = {"MEMBER_OF", "ADCS_ESCALATES_TO_DOMAIN"}
+    risk_edges = sum(cnt for t, cnt in edges_by_type.items() if t not in ignored_risk)
     scored_paths = get_attack_paths(max_hops=max_hops, limit=500)["paths"]
     score = _security_score(scored_paths, risk_edges)
 
     return {
         "security_score": score,
-        "total_nodes": node_stats["total_nodes"] if node_stats else 0,
-        "tier_zero_nodes": node_stats["tier_zero_nodes"] if node_stats else 0,
+        "total_nodes": total_nodes,
+        "tier_zero_nodes": tier_zero_nodes,
         "total_edges": sum(edges_by_type.values()),
         "edges_by_type": edges_by_type,
         "attack_paths_to_tier_zero": len(scored_paths),
@@ -1129,19 +1128,69 @@ def _enrich_inventory_hosts_with_ip(hosts: List[Dict[str, Any]]) -> List[Dict[st
 
 
 @router.get("/inventory")
-def api_get_inventory() -> dict:
-    """Возвращает инвентарь компьютеров AD и метаданные внешнего узла сканирования."""
+def api_get_inventory(scan_id: str | None = None) -> dict:
+    """Возвращает инвентарь компьютеров AD (в Auth) или обнаруженные сетевые узлы (в Blackbox) и метаданные узла сканирования."""
+    import database
+
+    latest = (database.get_scan_by_id(scan_id) if scan_id else None) or database.get_latest_scan() or {}
+    scan_mode = "unauthenticated" if str(latest.get("scan_mode") or "").lower() == "unauthenticated" else "authenticated"
+
     data = get_asset_inventory()
     if not isinstance(data, dict):
         data = {}
-    hosts = data.get("hosts") if isinstance(data.get("hosts"), list) else []
-    hosts = _enrich_inventory_hosts_with_ip(hosts)
+    auth_hosts = data.get("hosts") if isinstance(data.get("hosts"), list) else []
+    auth_hosts = _enrich_inventory_hosts_with_ip(auth_hosts)
+
+    if scan_mode == "unauthenticated":
+        bb_hosts: List[Dict[str, Any]] = []
+        for dh in latest.get("discovered_hosts") or []:
+            ip = str(dh.get("ip") or "").strip()
+            if not ip:
+                continue
+            hostname = str(dh.get("hostname") or ip).strip()
+            is_dc = bool(dh.get("is_dc"))
+            services = [str(s) for s in (dh.get("services") or []) if s]
+            open_ports = [int(p) for p in (dh.get("open_ports") or [])]
+            os_label = f"Службы: {', '.join(services)}" if services else "Недоступно без Auth (LDAP)"
+            bb_hosts.append(
+                {
+                    "hostname": hostname,
+                    "ip": ip,
+                    "role": "Domain Controller" if is_dc else "Discovered Host",
+                    "os": os_label,
+                    "os_version": f"порты: {', '.join(str(p) for p in open_ports)}" if open_ports else "",
+                    "laps": None,
+                    "is_eol": None,
+                    "last_logon": "— (Blackbox)",
+                    "open_ports": open_ports,
+                    "services": services,
+                    "source": "blackbox_discovery",
+                }
+            )
+        return {
+            "scan_mode": "unauthenticated",
+            "generated_at": str(latest.get("finished_at") or latest.get("started_at") or ""),
+            "domain": str(latest.get("target_domain") or data.get("domain") or "diplom.local"),
+            "total_hosts": len(bb_hosts),
+            "eol_count": 0,
+            "hosts": bb_hosts,
+            "stale_auth_inventory": {
+                "available": bool(auth_hosts),
+                "generated_at": data.get("generated_at", ""),
+                "total_hosts": len(auth_hosts),
+                "hosts": auth_hosts,
+            },
+            "scanner_host": _build_scanner_host_meta(),
+        }
+
     return {
+        "scan_mode": "authenticated",
         "generated_at": data.get("generated_at", ""),
         "domain": data.get("domain", "diplom.local"),
-        "total_hosts": len(hosts),
-        "eol_count": sum(1 for h in hosts if h.get("is_eol")),
-        "hosts": hosts,
+        "total_hosts": len(auth_hosts),
+        "eol_count": sum(1 for h in auth_hosts if h.get("is_eol")),
+        "hosts": auth_hosts,
+        "stale_auth_inventory": {"available": False, "generated_at": "", "total_hosts": 0, "hosts": []},
         "scanner_host": _build_scanner_host_meta(),
     }
 
@@ -1321,24 +1370,24 @@ async def import_bloodhound(request: Request, filename: str = "bloodhound.json",
 
 
 @router.get("/compliance")
-def get_compliance_and_history() -> dict:
-    """Возвращает матрицу соответствия CIS/NIST и динамику индекса защищённости по снимкам."""
+def get_compliance_and_history(scan_id: str | None = None) -> dict:
+    """Возвращает матрицу соответствия CIS/NIST для выбранного (или последнего) скана и динамику индекса защищённости по снимкам."""
     import database
-    from graph.compliance_engine import build_score_history, evaluate_compliance
+    from graph.compliance_engine import evaluate_compliance
 
-    latest = database.get_latest_scan() or {}
+    latest = (database.get_scan_by_id(scan_id) if scan_id else None) or database.get_latest_scan() or {}
     findings = latest.get("findings") or []
-    topo = get_graph_topology(limit_nodes=300)
+    scan_mode = str(latest.get("scan_mode") or "authenticated")
     paths_data = get_attack_paths(max_hops=6, limit=50)
     tz_paths = int(paths_data.get("count") or 0)
 
-    comp = evaluate_compliance(findings=findings, tier_zero_paths=tz_paths)
+    comp = evaluate_compliance(findings=findings, tier_zero_paths=tz_paths, scan_mode=scan_mode)
     history = []
     if DATA_DIR.exists():
         snap_files = sorted(
             (
                 f for f in DATA_DIR.glob("*.json")
-                if f.name != "latest_inventory.json" and not f.name.startswith("bh_import_")
+                if f.name not in NON_SNAPSHOT_JSON_FILES and not f.name.startswith("bh_import_")
             ),
             key=lambda f: f.stat().st_mtime,
         )[-12:]
@@ -1456,7 +1505,38 @@ def sync_password_reuse_edges() -> dict:
     }
 
 
-from fastapi import Request
+@router.get("/web-findings")
+def get_latest_web_findings() -> dict:
+    """Возвращает последние импортированные записи из data/latest_web_findings.json."""
+    path = DATA_DIR / "latest_web_findings.json"
+    if not path.exists():
+        return {
+            "available": False,
+            "source": "",
+            "imported_at": "",
+            "count": 0,
+            "skipped_lines": 0,
+            "findings": [],
+            "graph_edges": [],
+        }
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid JSON object")
+        return {"available": True, **data}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Ошибка чтения latest_web_findings.json: {exc}")
+
+
+@router.delete("/web-findings")
+def clear_latest_web_findings() -> dict:
+    """Удаляет data/latest_web_findings.json (очистка импортированных веб-находок)."""
+    path = DATA_DIR / "latest_web_findings.json"
+    removed = False
+    if path.exists():
+        path.unlink()
+        removed = True
+    return {"status": "ok", "removed": removed}
 
 
 @router.post("/import-web-findings")
@@ -1465,7 +1545,6 @@ async def import_web_findings(request: Request, source: str = "external-jsonl") 
     Импортирует уже сформированный JSONL-отчёт внешнего веб-сканера (например, сохранённый экспорт nuclei)
     без его запуска из приложения.
     """
-    from datetime import datetime, timezone
     from service_fingerprint import parse_external_jsonl_findings
 
     raw_bytes = await request.body()

@@ -29,11 +29,13 @@ def test_noisy_or_and_exact_min_cut_on_blackbox_graph():
         {"from_id": "unauth_net", "to_id": "dc:192.168.10.10", "relation": "SMBV1_ENABLED"},
     ]
     plan = compute_optimal_remediation_plan(nodes, edges, max_hops=4, max_steps=5)
-    assert plan["initial_paths"] >= 1
+    assert plan["initial_paths"] == 2
     assert plan["remaining_paths"] == 0
     assert plan["full_mitigation_achieved"] is True
-    assert 0.0 < plan["initial_compromise_prob"] <= 1.0
+    assert plan["initial_compromise_prob"] == 0.91
     assert plan["projected_compromise_prob"] == 0.0
+    assert plan["steps"][0]["relation"] == "SMBV1_ENABLED"
+    assert plan["steps"][0]["projected_compromise_prob"] < plan["initial_compromise_prob"]
     assert plan["exact_min_cut_cost"] == 2.7  # 1.5 (WinRM) + 1.2 (SMBv1)
     assert plan["approximation_ratio"] == 1.0
 
@@ -165,3 +167,271 @@ def test_blast_radius_caps_exposure_only_vectors_below_critical():
     assert rows[0]["name"] == "[Unauthenticated Network]"
     assert rows[0]["impact_score"] == 6.6
     assert rows[0]["impact_score"] < 7.0
+
+
+def test_scan_subnet_for_member_hosts_resolves_ptr_via_dc_and_smb_fallback():
+    def fake_port(ip: str, port: int, timeout: float = 0.5) -> bool:
+        return ip in ("192.168.10.20", "192.168.10.21") and port in (445, 8080)
+
+    def fake_ptr(ip: str, dns_server=None, timeout: float = 1.5) -> str:
+        assert dns_server == "192.168.10.10"
+        return "test.diplom.local" if ip == "192.168.10.20" else ""
+
+    def fake_smb(ip: str, timeout: float = 1.5):
+        if ip == "192.168.10.21":
+            return {"hostname": "ws02.diplom.local", "domain": "diplom.local"}
+        return None
+
+    with (
+        patch.object(network_discovery, "check_port", side_effect=fake_port),
+        patch.object(network_discovery, "resolve_hostname_via_dns_ptr", side_effect=fake_ptr),
+        patch.object(network_discovery, "query_dc_info_via_smb", side_effect=fake_smb),
+    ):
+        found = network_discovery.scan_subnet_for_member_hosts(
+            "192.168.10.0/27",
+            exclude_ips=["192.168.10.10"],
+            timeout=0.05,
+            dns_server="192.168.10.10",
+        )
+
+    by_ip = {h["ip"]: h for h in found}
+    assert by_ip["192.168.10.20"]["hostname"] == "test.diplom.local"
+    assert by_ip["192.168.10.20"]["domain"] == "diplom.local"
+    assert by_ip["192.168.10.20"]["search_base"] == "dc=diplom,dc=local"
+    assert by_ip["192.168.10.21"]["hostname"] == "ws02.diplom.local"
+    assert by_ip["192.168.10.21"]["domain"] == "diplom.local"
+
+
+def test_compliance_separates_blackbox_and_authenticated_modes():
+    from graph.compliance_engine import evaluate_compliance
+
+    bb_findings = [
+        {"status": "vulnerable", "vulnerability": "SMB Signing Not Required", "description": "SMB Signing disabled"},
+        {"status": "vulnerable", "vulnerability": "Unencrypted WinRM HTTP Exposed (T1021.006)", "description": "WinRM 5985"},
+        {"status": "vulnerable", "vulnerability": "Exposed Apache Tomcat Manager Interface", "description": "Tomcat /manager/html"},
+        {"status": "vulnerable", "vulnerability": "Legacy Apache Tomcat Branch 9.0.124", "description": "Tomcat 9.0.124"},
+    ]
+    bb_res = evaluate_compliance(bb_findings, tier_zero_paths=1, scan_mode="unauthenticated")
+    assert bb_res["scan_mode"] == "unauthenticated"
+    assert bb_res["compliance_pct"] < 80.0
+    assert len(bb_res["not_applicable_controls"]) == 8
+    ctrl_status = {c["id"]: c["status"] for c in bb_res["controls"]}
+    assert ctrl_status["BB-SMB-SIGN"] == "PARTIAL"
+    assert ctrl_status["BB-MGMT-EXP"] == "PARTIAL"
+    assert ctrl_status["BB-WEB-EXP"] == "FAIL"
+    assert ctrl_status["BB-SMBV1"] == "PASS"
+
+    auth_res = evaluate_compliance([], tier_zero_paths=0, scan_mode="authenticated")
+    assert auth_res["scan_mode"] == "authenticated"
+    assert auth_res["compliance_pct"] == 100.0
+    assert auth_res["not_applicable_controls"] == []
+
+
+def test_graph_routes_web_findings_snapshots_filter_and_blackbox_inventory(tmp_path):
+    import json
+    import graph_routes
+    import database
+
+    (tmp_path / "service_advisories.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "latest_web_findings.json").write_text(
+        json.dumps({"source": "sample.jsonl", "count": 1, "findings": [{"template_id": "t1", "severity": "medium"}]}),
+        encoding="utf-8",
+    )
+    (tmp_path / "latest_inventory.json").write_text(
+        json.dumps({"generated_at": "2026-12-27T02:00:00Z", "domain": "diplom.local", "hosts": [{"hostname": "WIN-OLD.diplom.local", "role": "Workstation", "os": "Windows 10", "laps": False, "is_eol": False}]}),
+        encoding="utf-8",
+    )
+    (tmp_path / "scan_20261228_100000_abcd.json").write_text("{}", encoding="utf-8")
+
+    fake_latest = {
+        "scan_mode": "unauthenticated",
+        "target_dc": "192.168.10.10",
+        "target_domain": "diplom.local",
+        "finished_at": "2026-12-28T07:00:00Z",
+        "discovered_hosts": [
+            {"ip": "192.168.10.10", "hostname": "WIN-VG40QU2H943.diplom.local", "is_dc": True, "open_ports": [80, 389, 445], "services": ["HTTP", "LDAP", "SMB"]},
+            {"ip": "192.168.10.20", "hostname": "test.diplom.local", "is_dc": False, "open_ports": [445, 8080], "services": ["SMB", "HTTP-Alt (Tomcat)"]},
+        ],
+    }
+
+    with (
+        patch.object(graph_routes, "DATA_DIR", tmp_path),
+        patch.object(database, "get_latest_scan", return_value=fake_latest),
+    ):
+        snaps = graph_routes.list_snapshots()
+        assert snaps["snapshots"] == ["scan_20261228_100000_abcd.json"]
+
+        wf = graph_routes.get_latest_web_findings()
+        assert wf["available"] is True
+        assert wf["count"] == 1
+
+        inv = graph_routes.api_get_inventory()
+        assert inv["scan_mode"] == "unauthenticated"
+        assert [h["hostname"] for h in inv["hosts"]] == ["WIN-VG40QU2H943.diplom.local", "test.diplom.local"]
+        assert inv["hosts"][1]["laps"] is None
+        assert inv["hosts"][1]["is_eol"] is None
+        assert inv["stale_auth_inventory"]["available"] is True
+        assert inv["stale_auth_inventory"]["total_hosts"] == 1
+
+        cleared = graph_routes.clear_latest_web_findings()
+        assert cleared["removed"] is True
+        assert graph_routes.get_latest_web_findings()["available"] is False
+
+
+def test_default_blackbox_no_saved_credentials_and_clean_startup():
+    import asyncio
+    import config
+    import database
+    import main
+
+    assert config.SCAN_MODE == "unauthenticated"
+    assert config.USERNAME == ""
+    assert config.PASSWORD == ""
+
+    saved_resp = asyncio.run(
+        main.save_app_config(
+            main.TargetConfigRequest(
+                target_scope="192.168.10.0/24",
+                scan_mode="unauthenticated",
+                username="should_not_persist",
+                password="secret_should_not_persist",
+            )
+        )
+    )
+    assert saved_resp["config"]["scan_mode"] == "unauthenticated"
+    assert saved_resp["config"]["username"] == ""
+    assert saved_resp["config"]["has_password"] is False
+    assert config.CURRENT_TARGET.username == ""
+    assert config.CURRENT_TARGET.password == ""
+
+    cfg_resp = asyncio.run(main.get_app_config())
+    assert cfg_resp["scan_mode"] == "unauthenticated"
+    assert cfg_resp["username"] == ""
+    assert cfg_resp["has_password"] is False
+
+    old_result = main.STATE.result
+    old_status = main.STATE.status
+    try:
+        main.STATE.result = None
+        main.STATE.status = "idle"
+        fake_db_scan = {"id": "old123", "status": "done", "findings": [{"username": "SMB@192.168.10.20"}], "discovered_hosts": []}
+        with patch.object(database, "get_latest_scan", return_value=fake_db_scan):
+            clean = asyncio.run(main.get_results(include_saved=False))
+            assert clean["findings"] == []
+            assert clean["has_saved_scan"] is True
+            assert clean["from_current_session"] is False
+
+            loaded = asyncio.run(main.get_results(include_saved=True))
+            assert len(loaded["findings"]) == 1
+            assert loaded["from_current_session"] is False
+    finally:
+        main.STATE.result = old_result
+        main.STATE.status = old_status
+
+
+def test_parallel_edges_metrics_paths_chokepoints_match_remediation_plan():
+    import graph_routes
+
+    fake_topo = {
+        "nodes_count": 3,
+        "edges_count": 2,
+        "nodes": [
+            {"id": "unauth_net", "label": "[Unauthenticated Network]", "high_value": False},
+            {"id": "dc:192.168.10.10", "label": "WIN-VG40QU2H943.diplom.local", "high_value": True},
+            {"id": "domain:diplom.local", "label": "diplom.local", "high_value": True},
+        ],
+        "edges": [
+            {"from_id": "unauth_net", "to_id": "dc:192.168.10.10", "relation": "SERVICE_VERSION_DISCLOSURE", "weight": 1.0},
+            {"from_id": "unauth_net", "to_id": "dc:192.168.10.10", "relation": "EXPOSED_WINRM_HTTP", "weight": 1.5},
+        ],
+    }
+
+    with patch.object(graph_routes, "get_graph_topology", return_value=fake_topo):
+        paths = graph_routes.get_attack_paths(max_hops=6, limit=25)
+        metrics = graph_routes.get_graph_metrics(max_hops=6)
+        choke = graph_routes.get_chokepoints(max_hops=6, limit=10)
+        plan = graph_routes.get_optimal_remediation_plan(max_hops=6, max_steps=10)
+
+    assert paths["count"] == 2
+    assert paths["paths"][0]["edges"] == ["EXPOSED_WINRM_HTTP"]
+    assert paths["paths"][1]["edges"] == ["SERVICE_VERSION_DISCLOSURE"]
+    assert metrics["attack_paths_to_tier_zero"] == plan["initial_paths"] == 2
+    assert metrics["security_score"] == plan["initial_security_score"]
+    assert choke["count"] == 2
+
+
+def test_scan_logs_listing_and_retrieval(tmp_path):
+    import asyncio
+    import main
+    from fastapi import HTTPException
+
+    (tmp_path / "scan_20261228_110000_abcd1234.log").write_text("line1\nline2\n", encoding="utf-8")
+    (tmp_path / "scan_20261228_110000_abcd1234.json").write_text('{"status":"ok"}', encoding="utf-8")
+
+    with patch.object(main, "SCAN_LOGS_DIR", tmp_path):
+        listing = asyncio.run(main.list_scan_logs(limit=10))
+        assert listing["count"] == 2
+        names = {f["name"] for f in listing["files"]}
+        assert "scan_20261228_110000_abcd1234.log" in names
+
+        resp = asyncio.run(main.get_scan_log_file("scan_20261228_110000_abcd1234.log"))
+        assert "line1" in resp.body.decode("utf-8")
+
+        try:
+            asyncio.run(main.get_scan_log_file("../secret.txt"))
+            assert False, "Path traversal must be rejected"
+        except HTTPException as exc:
+            assert exc.status_code == 404
+
+
+def test_per_scan_history_detail_and_delete(tmp_path):
+    import asyncio
+    import database
+    import main
+    import scanner
+
+    db_file = tmp_path / "test_scans.db"
+    with patch.object(database, "DB_PATH", db_file):
+        database.init_db()
+        res1 = scanner.ScanResult(
+            status="ok",
+            target_dc="192.168.10.10",
+            target_domain="diplom.local",
+            target_scope="192.168.10.10",
+            scan_mode="unauthenticated",
+            discovered_hosts=[{"ip": "192.168.10.10", "hostname": "DC01.diplom.local", "is_dc": True, "open_ports": [80, 389]}],
+            graph_file="scan_20261228_120000_11111111.json",
+        )
+        res1.add_finding(
+            scanner.Finding(
+                username="WinRM@192.168.10.10",
+                display_name="WinRM",
+                status="vulnerable",
+                vulnerability="Unencrypted WinRM HTTP Exposed",
+                severity="medium",
+                description="WinRM open",
+                category="network",
+            )
+        )
+        database.save_scan(
+            "11111111aaaaaaaa",
+            "2026-12-28T12:00:00+00:00",
+            "2026-12-28T12:00:05+00:00",
+            res1,
+            log_file="scan_20261228_120000_11111111.log",
+        )
+
+        listing = asyncio.run(main.list_scans(limit=10))
+        assert listing["count"] == 1
+        assert listing["scans"][0]["id"] == "11111111aaaaaaaa"
+        assert listing["scans"][0]["graph_file"] == "scan_20261228_120000_11111111.json"
+        assert listing["scans"][0]["log_file"] == "scan_20261228_120000_11111111.log"
+        assert listing["scans"][0]["hosts_count"] == 1
+
+        detail = asyncio.run(main.get_scan_detail("11111111aaaaaaaa"))
+        assert detail["target_scope"] == "192.168.10.10"
+        assert len(detail["findings"]) == 1
+
+        rem = asyncio.run(main.remove_scan("11111111aaaaaaaa"))
+        assert rem["deleted"] == "11111111aaaaaaaa"
+        assert asyncio.run(main.list_scans(limit=10))["count"] == 0

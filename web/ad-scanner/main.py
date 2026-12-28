@@ -6,6 +6,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
@@ -30,6 +31,10 @@ log = logging.getLogger("ad-scanner-api")
 from graph_routes import router as graph_router
 from proof_routes import router as proof_router
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SCAN_LOGS_DIR = PROJECT_ROOT / "logs" / "scans"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
 
 
 class ScanState:
@@ -43,8 +48,10 @@ class ScanState:
         self.error: Optional[str] = None
         self.progress: str = ""
         self.target_summary: str = ""
-        self.scan_mode: str = "authenticated"
+        self.scan_mode: str = "unauthenticated"
         self.target_scope: str = ""
+        self.log_file: Optional[str] = None
+        self.report_file: Optional[str] = None
 
 
 STATE = ScanState()
@@ -60,7 +67,7 @@ class TargetConfigRequest(BaseModel):
     ldap_port: Optional[int] = 389
     use_ssl: Optional[bool] = False
     use_mock: Optional[bool] = False
-    scan_mode: Optional[str] = "authenticated"  # "authenticated" | "unauthenticated"
+    scan_mode: Optional[str] = "unauthenticated"  # "unauthenticated" | "authenticated"
     audit_accounts: Optional[bool] = True
     audit_delegation: Optional[bool] = True
     audit_passwords: Optional[bool] = True
@@ -88,82 +95,158 @@ class StatusResponse(BaseModel):
     finished_at: Optional[str]
     error: Optional[str]
     target_summary: Optional[str] = ""
-    scan_mode: Optional[str] = "authenticated"
+    scan_mode: Optional[str] = "unauthenticated"
     target_scope: Optional[str] = ""
+    log_file: Optional[str] = None
+    report_file: Optional[str] = None
 
 
 async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
-    """Асинхронный воркер, выполняющий вызов сканера с заданной целью."""
+    """Асинхронный воркер, выполняющий вызов сканера с заданной целью и записью отдельного лога запуска."""
     active_scope = target_cfg.target_scope or target_cfg.dc_ip
     mode_label = "Аутентифицированный аудит" if target_cfg.scan_mode == "authenticated" else "Blackbox (Без учётных данных)"
-    
-    async with STATE.lock:
-        if STATE.scan_id != scan_id:
-            return
-        STATE.status = "running"
-        if target_cfg.use_mock:
-            summary = f"Демо-режим: {active_scope} ({mode_label})"
-        else:
-            summary = f"{active_scope} ({mode_label})"
-        STATE.progress = f"Аудит Active Directory в {active_scope}..."
-        STATE.started_at = datetime.now(timezone.utc).isoformat()
-        STATE.target_summary = summary
-        STATE.scan_mode = target_cfg.scan_mode
-        STATE.target_scope = active_scope
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    base_name = f"scan_{ts}_{scan_id[:8]}"
+    log_filename = f"{base_name}.log"
+    report_filename = f"{base_name}.json"
+    SCAN_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = SCAN_LOGS_DIR / log_filename
+    report_path = SCAN_LOGS_DIR / report_filename
 
-    loop = asyncio.get_running_loop()
+    file_handler = logging.FileHandler(log_path, encoding="utf-8")
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+    root_logger = logging.getLogger()
+    root_logger.addHandler(file_handler)
+
     try:
-        worker_func = scanner_mock.run_scanner if target_cfg.use_mock else scanner.run_scanner
-        result: ScanResult = await loop.run_in_executor(None, worker_func, target_cfg)
-    except Exception as e:
-        log.exception("Непредвиденная ошибка в процессе сканирования")
         async with STATE.lock:
-            if STATE.scan_id == scan_id:
-                STATE.status = "error"
-                STATE.error = str(e)
-                STATE.finished_at = datetime.now(timezone.utc).isoformat()
-                STATE.progress = ""
-        return
+            if STATE.scan_id != scan_id:
+                return
+            STATE.status = "running"
+            if target_cfg.use_mock:
+                summary = f"Демо-режим: {active_scope} ({mode_label})"
+            else:
+                summary = f"{active_scope} ({mode_label})"
+            STATE.progress = f"Аудит Active Directory в {active_scope}..."
+            STATE.started_at = datetime.now(timezone.utc).isoformat()
+            STATE.target_summary = summary
+            STATE.scan_mode = target_cfg.scan_mode
+            STATE.target_scope = active_scope
+            STATE.log_file = log_filename
+            STATE.report_file = report_filename
 
-    # Автосохранение графа в data/ и загрузка в Neo4j
-    if getattr(result, "graph_payload", None) and result.status != "error":
+        log.info(
+            "=== Старт сканирования %s | scope=%s | mode=%s | dc_ip=%s | domain=%s ===",
+            scan_id,
+            active_scope,
+            target_cfg.scan_mode,
+            target_cfg.dc_ip,
+            target_cfg.domain,
+        )
+
+        loop = asyncio.get_running_loop()
         try:
-            from graph.ad_graph_builder import save_graph_snapshot
-            from graph_routes import DATA_DIR, IngestRequest, ingest_graph
-
-            ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            filename = f"scan_{ts}_{scan_id[:8]}.json"
-            await loop.run_in_executor(
-                None, save_graph_snapshot, result.graph_payload, DATA_DIR, filename
-            )
-            result.graph_file = filename
-            ingest_res = await loop.run_in_executor(
-                None, ingest_graph, IngestRequest(filename=filename, clear_existing=True)
-            )
-            log.info(
-                "Граф %s загружен в Neo4j (%d узлов, %d рёбер)",
-                filename,
-                ingest_res.get("nodes_loaded", 0),
-                ingest_res.get("edges_loaded", 0),
-            )
-        except Exception as graph_sync_err:
-            log.warning("Ошибка автозагрузки графа в Neo4j: %s", graph_sync_err)
-
-    finished_iso = datetime.now(timezone.utc).isoformat()
-    async with STATE.lock:
-        if STATE.scan_id != scan_id:
+            worker_func = scanner_mock.run_scanner if target_cfg.use_mock else scanner.run_scanner
+            result: ScanResult = await loop.run_in_executor(None, worker_func, target_cfg)
+        except Exception as e:
+            log.exception("Непредвиденная ошибка в процессе сканирования")
+            finished_err = datetime.now(timezone.utc).isoformat()
+            async with STATE.lock:
+                if STATE.scan_id == scan_id:
+                    STATE.status = "error"
+                    STATE.error = str(e)
+                    STATE.finished_at = finished_err
+                    STATE.progress = ""
+            try:
+                report_path.write_text(
+                    json.dumps(
+                        {
+                            "scan_id": scan_id,
+                            "started_at": STATE.started_at,
+                            "finished_at": finished_err,
+                            "status": "error",
+                            "error": str(e),
+                            "target_scope": active_scope,
+                            "scan_mode": target_cfg.scan_mode,
+                            "log_file": log_filename,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
             return
-        STATE.result = result
-        STATE.status = "error" if result.status == "error" else "done"
-        STATE.error = result.error
-        STATE.finished_at = finished_iso
-        STATE.progress = ""
 
-        # Сохранение результатов сканирования в SQLite
+        # Автосохранение графа в data/ и загрузка в Neo4j
+        if getattr(result, "graph_payload", None) and result.status != "error":
+            try:
+                from graph.ad_graph_builder import save_graph_snapshot
+                from graph_routes import DATA_DIR, IngestRequest, ingest_graph
+
+                filename = f"{base_name}.json"
+                await loop.run_in_executor(
+                    None, save_graph_snapshot, result.graph_payload, DATA_DIR, filename
+                )
+                result.graph_file = filename
+                ingest_res = await loop.run_in_executor(
+                    None, ingest_graph, IngestRequest(filename=filename, clear_existing=True)
+                )
+                log.info(
+                    "Граф %s загружен в Neo4j (%d узлов, %d рёбер)",
+                    filename,
+                    ingest_res.get("nodes_loaded", 0),
+                    ingest_res.get("edges_loaded", 0),
+                )
+            except Exception as graph_sync_err:
+                log.warning("Ошибка автозагрузки графа в Neo4j: %s", graph_sync_err)
+
+        finished_iso = datetime.now(timezone.utc).isoformat()
+        log.info(
+            "=== Завершение сканирования %s | status=%s | total=%d | vulnerable=%d | safe=%d | graph=%s ===",
+            scan_id,
+            result.status,
+            result.total,
+            result.vulnerable,
+            result.safe,
+            result.graph_file or "-",
+        )
+
         try:
-            database.save_scan(scan_id, STATE.started_at, finished_iso, result)
-        except Exception as db_err:
-            log.error("Ошибка сохранения результатов в базу данных: %s", db_err)
+            report_payload = {
+                "scan_id": scan_id,
+                "started_at": STATE.started_at,
+                "finished_at": finished_iso,
+                "log_file": log_filename,
+                **result.as_dict(),
+            }
+            report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as rep_err:
+            log.warning("Не удалось сохранить файл отчёта %s: %s", report_path, rep_err)
+
+        async with STATE.lock:
+            if STATE.scan_id != scan_id:
+                return
+            STATE.result = result
+            STATE.status = "error" if result.status == "error" else "done"
+            STATE.error = result.error
+            STATE.finished_at = finished_iso
+            STATE.progress = ""
+
+            # Сохранение результатов сканирования в SQLite
+            try:
+                database.save_scan(scan_id, STATE.started_at, finished_iso, result, log_file=log_filename)
+            except Exception as db_err:
+                log.error("Ошибка сохранения результатов в базу данных: %s", db_err)
+    finally:
+        root_logger.removeHandler(file_handler)
+        try:
+            file_handler.flush()
+            file_handler.close()
+        except Exception:
+            pass
 
 
 app = FastAPI(
@@ -186,17 +269,19 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup_event():
     database.init_db()
-    latest = database.get_latest_scan()
-    if latest:
-        log.info("Загружен сохранённый результат предыдущего сканирования (ID: %s)", latest["id"])
-        STATE.scan_id = latest["id"]
-        STATE.status = latest["status"]
-        STATE.started_at = latest["started_at"]
-        STATE.finished_at = latest["finished_at"]
-        STATE.error = latest["error"]
-        STATE.scan_mode = latest.get("scan_mode", "authenticated")
-        STATE.target_scope = latest.get("target_scope", "")
-        STATE.target_summary = f"{latest.get('target_scope') or latest.get('target_dc', '')} ({latest.get('target_domain', '')})"
+    STATE.scan_id = None
+    STATE.status = "idle"
+    STATE.started_at = None
+    STATE.finished_at = None
+    STATE.result = None
+    STATE.error = None
+    STATE.progress = ""
+    STATE.target_summary = ""
+    STATE.scan_mode = config.CURRENT_TARGET.scan_mode or "unauthenticated"
+    STATE.target_scope = config.CURRENT_TARGET.target_scope or config.CURRENT_TARGET.dc_ip or ""
+    STATE.log_file = None
+    STATE.report_file = None
+    log.info("Сервер готов к работе (чистый старт, режим по умолчанию: %s)", STATE.scan_mode)
 
 
 @app.post("/api/discover")
@@ -240,46 +325,44 @@ async def discover_target(req: DiscoverRequest):
 
 @app.get("/api/config")
 async def get_app_config():
-    """Получение текущих настроек цели (без раскрытия открытого пароля)."""
+    """Получение текущих настроек цели (логин и пароль не сохраняются между запусками)."""
     cfg = config.CURRENT_TARGET
     return {
         "dc_ip": cfg.dc_ip,
         "target_scope": cfg.target_scope,
         "domain": cfg.domain,
         "search_base": cfg.search_base,
-        "username": cfg.username,
+        "username": "",
         "ldap_port": cfg.ldap_port,
         "use_ssl": cfg.use_ssl,
         "use_mock": cfg.use_mock,
-        "scan_mode": cfg.scan_mode,
+        "scan_mode": cfg.scan_mode or "unauthenticated",
         "audit_accounts": cfg.audit_accounts,
         "audit_delegation": cfg.audit_delegation,
         "audit_passwords": cfg.audit_passwords,
         "audit_smb": cfg.audit_smb,
-        "has_password": bool(cfg.password),
+        "has_password": False,
     }
 
 
 @app.post("/api/config")
 async def save_app_config(req: TargetConfigRequest):
-    """Сохранение настроек цели без немедленного запуска сканирования."""
+    """Сохранение настроек цели без немедленного запуска сканирования (логин и пароль не сохраняются)."""
     search_base = req.search_base
     if not search_base and req.domain:
         search_base = config.auto_search_base(req.domain)
-
-    pwd = req.password if (req.password and req.password.strip()) else config.CURRENT_TARGET.password
 
     cfg = config.update_target_config(
         dc_ip=req.dc_ip,
         target_scope=req.target_scope,
         domain=req.domain,
         search_base=search_base,
-        username=req.username,
-        password=pwd,
+        username="",
+        password="",
         ldap_port=req.ldap_port,
         use_ssl=req.use_ssl,
         use_mock=req.use_mock,
-        scan_mode=req.scan_mode,
+        scan_mode=req.scan_mode or "unauthenticated",
         audit_accounts=req.audit_accounts,
         audit_delegation=req.audit_delegation,
         audit_passwords=req.audit_passwords,
@@ -293,7 +376,7 @@ async def save_app_config(req: TargetConfigRequest):
             "target_scope": cfg.target_scope,
             "domain": cfg.domain,
             "search_base": cfg.search_base,
-            "username": cfg.username,
+            "username": "",
             "ldap_port": cfg.ldap_port,
             "use_ssl": cfg.use_ssl,
             "use_mock": cfg.use_mock,
@@ -302,7 +385,7 @@ async def save_app_config(req: TargetConfigRequest):
             "audit_delegation": cfg.audit_delegation,
             "audit_passwords": cfg.audit_passwords,
             "audit_smb": cfg.audit_smb,
-            "has_password": bool(cfg.password),
+            "has_password": False,
         }
     }
 
@@ -320,24 +403,27 @@ async def start_scan(
         if STATE.status == "running":
             raise HTTPException(status_code=409, detail="Сканирование уже выполняется.")
 
+        req_username = ""
+        req_password = ""
         if target_req:
             search_base = target_req.search_base
             if not search_base and target_req.domain:
                 search_base = config.auto_search_base(target_req.domain)
 
-            pwd = target_req.password if (target_req.password and target_req.password.strip()) else config.CURRENT_TARGET.password
+            req_username = (target_req.username or "").strip()
+            req_password = target_req.password or ""
 
             config.update_target_config(
                 dc_ip=target_req.dc_ip,
                 target_scope=target_req.target_scope,
                 domain=target_req.domain,
                 search_base=search_base,
-                username=target_req.username,
-                password=pwd,
+                username="",
+                password="",
                 ldap_port=target_req.ldap_port,
                 use_ssl=target_req.use_ssl,
                 use_mock=target_req.use_mock,
-                scan_mode=target_req.scan_mode,
+                scan_mode=target_req.scan_mode or "unauthenticated",
                 audit_accounts=target_req.audit_accounts,
                 audit_delegation=target_req.audit_delegation,
                 audit_passwords=target_req.audit_passwords,
@@ -345,6 +431,12 @@ async def start_scan(
             )
 
         task_cfg = copy.copy(config.CURRENT_TARGET)
+        if task_cfg.scan_mode == "authenticated":
+            task_cfg.username = req_username
+            task_cfg.password = req_password
+        else:
+            task_cfg.username = ""
+            task_cfg.password = ""
 
         scan_id = uuid.uuid4().hex
         STATE.scan_id = scan_id
@@ -379,18 +471,30 @@ async def get_status():
         target_summary=STATE.target_summary,
         scan_mode=STATE.scan_mode,
         target_scope=STATE.target_scope,
+        log_file=STATE.log_file,
+        report_file=STATE.report_file,
     )
 
 
 @app.get("/api/results")
-async def get_results():
-    """Получение результатов последнего сканирования."""
+async def get_results(include_saved: bool = False):
+    """
+    Получение результатов текущего сканирования.
+    По умолчанию (include_saved=False) не возвращает прошлый скан из БД на чистом старте;
+    при include_saved=True загружает последний сохранённый скан из SQLite.
+    """
     if STATE.result is not None:
-        return STATE.result.as_dict()
+        return {
+            **STATE.result.as_dict(),
+            "has_saved_scan": True,
+            "from_current_session": True,
+            "log_file": STATE.log_file,
+            "report_file": STATE.report_file,
+        }
 
     latest_from_db = database.get_latest_scan()
-    if latest_from_db:
-        return latest_from_db
+    if include_saved and latest_from_db:
+        return {**latest_from_db, "has_saved_scan": True, "from_current_session": False}
 
     return {
         "status": STATE.status,
@@ -405,19 +509,135 @@ async def get_results():
         "scan_mode": STATE.scan_mode,
         "target_scope": STATE.target_scope,
         "error": STATE.error,
+        "has_saved_scan": bool(latest_from_db),
+        "from_current_session": False,
     }
 
 
 @app.get("/api/history")
-async def get_history():
+async def get_history(limit: int = 30):
     """Получение списка последних сканирований."""
-    return database.get_scan_history(limit=10)
+    return database.get_scan_history(limit=limit)
+
+
+@app.get("/api/scans")
+async def list_scans(limit: int = 50):
+    """Список всех сканов в стиле OpenVAS (каждый запуск отдельно)."""
+    scans = database.get_scan_history(limit=limit)
+    # Если для старых сканов graph_file пуст в БД, пробуем найти файл по префиксу ID в data/
+    from graph_routes import DATA_DIR
+
+    graph_by_id8: Dict[str, str] = {}
+    if DATA_DIR.exists():
+        for p in DATA_DIR.glob("scan_*.json"):
+            parts = p.stem.split("_")
+            if len(parts) >= 4:
+                graph_by_id8[parts[-1]] = p.name
+
+    log_by_id8: Dict[str, str] = {}
+    if SCAN_LOGS_DIR.exists():
+        for p in SCAN_LOGS_DIR.glob("scan_*.log"):
+            parts = p.stem.split("_")
+            if len(parts) >= 4:
+                log_by_id8[parts[-1]] = p.name
+
+    for sc in scans:
+        id8 = str(sc.get("id") or "")[:8]
+        if not sc.get("graph_file") and id8 in graph_by_id8:
+            sc["graph_file"] = graph_by_id8[id8]
+        if not sc.get("log_file") and id8 in log_by_id8:
+            sc["log_file"] = log_by_id8[id8]
+    return {"count": len(scans), "scans": scans}
+
+
+@app.get("/api/scans/{scan_id}")
+async def get_scan_detail(scan_id: str):
+    """Возвращает полный отчёт конкретного сканирования по его ID."""
+    sc = database.get_scan_by_id(scan_id)
+    if not sc:
+        raise HTTPException(status_code=404, detail=f"Сканирование не найдено: {scan_id}")
+    from graph_routes import DATA_DIR
+
+    id8 = str(sc.get("id") or "")[:8]
+    if not sc.get("graph_file") and DATA_DIR.exists():
+        matches = list(DATA_DIR.glob(f"scan_*_{id8}.json"))
+        if matches:
+            sc["graph_file"] = matches[0].name
+    if not sc.get("log_file") and SCAN_LOGS_DIR.exists():
+        matches = list(SCAN_LOGS_DIR.glob(f"scan_*_{id8}.log"))
+        if matches:
+            sc["log_file"] = matches[0].name
+    return sc
+
+
+@app.delete("/api/scans")
+async def clear_all_scans():
+    """Очищает всю историю сканирований в SQLite."""
+    with database.get_connection() as conn:
+        conn.execute("DELETE FROM findings")
+        cur = conn.execute("DELETE FROM scans")
+        conn.commit()
+        removed = cur.rowcount
+    STATE.scan_id = None
+    STATE.result = None
+    STATE.status = "idle"
+    return {"status": "ok", "deleted_count": removed}
+
+
+@app.delete("/api/scans/{scan_id}")
+async def remove_scan(scan_id: str):
+    """Удаляет конкретный скан из истории SQLite."""
+    deleted = database.delete_scan(scan_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Сканирование не найдено: {scan_id}")
+    if STATE.scan_id == scan_id:
+        STATE.scan_id = None
+        STATE.result = None
+        STATE.status = "idle"
+    return {"status": "ok", "deleted": scan_id}
+
+
+@app.get("/api/logs")
+async def list_scan_logs(limit: int = 30):
+    """Возвращает список сохранённых логов и отчётов запусков из logs/scans/."""
+    SCAN_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    files = sorted(
+        (p for p in SCAN_LOGS_DIR.iterdir() if p.is_file() and p.suffix in {".log", ".json"}),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )[:limit]
+    return {
+        "directory": str(SCAN_LOGS_DIR),
+        "count": len(files),
+        "files": [
+            {
+                "name": p.name,
+                "kind": "log" if p.suffix == ".log" else "report_json",
+                "size_bytes": p.stat().st_size,
+                "modified_at": datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat(),
+                "url": f"/api/logs/{p.name}",
+            }
+            for p in files
+        ],
+    }
+
+
+@app.get("/api/logs/{filename}")
+async def get_scan_log_file(filename: str):
+    """Возвращает содержимое конкретного файла лога или JSON-отчёта из logs/scans/."""
+    target = (SCAN_LOGS_DIR / filename).resolve()
+    if not target.is_relative_to(SCAN_LOGS_DIR.resolve()) or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"Файл лога не найден: {filename}")
+    media_type = "application/json; charset=utf-8" if target.suffix == ".json" else "text/plain; charset=utf-8"
+    return Response(content=target.read_text(encoding="utf-8", errors="replace"), media_type=media_type)
 
 
 @app.get("/api/export/csv")
-async def export_csv():
-    """Экспорт результатов последнего скана в формате CSV."""
-    results = await get_results()
+async def export_csv(scan_id: Optional[str] = None):
+    """Экспорт результатов выбранного (или последнего) скана в формате CSV."""
+    results = database.get_scan_by_id(scan_id) if scan_id else await get_results(include_saved=True)
+    if not results:
+        raise HTTPException(status_code=404, detail="Результаты сканирования не найдены")
     findings = results.get("findings", [])
 
     output = io.StringIO()
@@ -463,9 +683,11 @@ async def export_csv():
 
 
 @app.get("/api/export/json")
-async def export_json():
-    """Экспорт полных результатов аудита в формате JSON."""
-    results = await get_results()
+async def export_json(scan_id: Optional[str] = None):
+    """Экспорт полных результатов выбранного (или последнего) аудита в формате JSON."""
+    results = database.get_scan_by_id(scan_id) if scan_id else await get_results(include_saved=True)
+    if not results:
+        raise HTTPException(status_code=404, detail="Результаты сканирования не найдены")
     json_data = json.dumps(results, ensure_ascii=False, indent=2)
     filename = f"ad_scan_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
     return Response(
@@ -490,9 +712,12 @@ async def health():
 
 
 # Подключение статичных файлов и главной страницы
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.get("/")
 async def index():
-    return FileResponse("static/index.html")
+    return FileResponse(
+        str(STATIC_DIR / "index.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )

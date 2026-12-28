@@ -91,17 +91,44 @@
           <span>JSON</span>
         </a>
 
-        <button id="scanBtn" onclick="triggerScan()"
+        <button id="scanBtn" onclick="openTargetModal()"
           class="bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-800 disabled:text-slate-500 disabled:border-slate-800 disabled:cursor-not-allowed text-white font-medium text-xs px-3.5 py-1.5 rounded-md shadow-sm transition flex items-center gap-1.5">
           <span id="btnSpinner" class="hidden animate-spin h-3.5 w-3.5 border-2 border-white border-t-transparent rounded-full"></span>
           <span id="btnIcon">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
             </svg>
           </span>
-          <span id="btnText">Запустить аудит</span>
+          <span id="btnText">Новое сканирование</span>
         </button>
+      </div>
+    </div>
+
+    <!-- Вкладки разделов (стиль OpenVAS) -->
+    <div class="border-t border-slate-800/80 bg-slate-950/60">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 overflow-x-auto">
+        <nav class="flex items-center gap-1 py-1.5 text-xs" id="mainViewTabs">
+          <button type="button" data-view="scans" onclick="switchView('scans')"
+            class="view-tab px-3 py-1.5 rounded-md font-medium bg-indigo-600 text-white transition whitespace-nowrap">
+            Сканирования <span id="tabScansCount" class="ml-1 text-[10px] px-1.5 py-0.2 rounded bg-black/25 font-mono">0</span>
+          </button>
+          <button type="button" data-view="report" onclick="switchView('report')"
+            class="view-tab px-3 py-1.5 rounded-md font-medium text-slate-300 hover:bg-slate-800/80 transition whitespace-nowrap">
+            Отчёт скана
+          </button>
+          <button type="button" data-view="graph" onclick="switchView('graph')"
+            class="view-tab px-3 py-1.5 rounded-md font-medium text-slate-300 hover:bg-slate-800/80 transition whitespace-nowrap">
+            Граф атак
+          </button>
+          <button type="button" data-view="compliance" onclick="switchView('compliance')"
+            class="view-tab px-3 py-1.5 rounded-md font-medium text-slate-300 hover:bg-slate-800/80 transition whitespace-nowrap">
+            Compliance и активы
+          </button>
+        </nav>
+        <div id="activeScanChip" class="hidden items-center gap-2 text-[11px] font-mono text-slate-400 whitespace-nowrap py-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+          <span id="activeScanChipText">Скан не выбран</span>
+        </div>
       </div>
     </div>
   </header>
@@ -121,7 +148,111 @@
       <div id="statusMeta" class="text-[11px] text-slate-500 font-mono"></div>
     </div>
 
-    <!-- Метрики сканирования -->
+    <!-- ВКЛАДКА 1: СКАНИРОВАНИЯ (OpenVAS Tasks & Reports — стартовый экран) -->
+    <div id="view-scans" class="space-y-4">
+      <!-- Карточка быстрого запуска нового аудита -->
+      <section class="bg-slate-900/60 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-white">Новый аудит Active Directory</h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              Режим по умолчанию — <span class="text-cyan-400 font-mono">Blackbox</span> (без сохранения логина и пароля). Каждый запуск выполняется заново и сохраняется отдельной записью и логом в <span class="font-mono text-slate-300">logs/scans/</span>.
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" onclick="setQuickScanScope('192.168.10.0/24')" class="text-[11px] px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 font-mono">192.168.10.0/24</button>
+            <button type="button" onclick="setQuickScanScope('192.168.10.10')" class="text-[11px] px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 font-mono">192.168.10.10</button>
+            <button type="button" onclick="setQuickScanScope('diplom.local')" class="text-[11px] px-2 py-1 rounded bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-800 font-mono">diplom.local</button>
+          </div>
+        </div>
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <input id="quickScopeInput" type="text" placeholder="Укажите подсеть (192.168.10.0/24), IP DC (192.168.10.10) или домен (diplom.local)"
+            class="flex-1 bg-slate-950 border border-slate-700/80 rounded-md px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono" />
+          <button type="button" onclick="openTargetModal()"
+            class="px-3 py-2 text-xs font-medium rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 transition whitespace-nowrap">
+            Расширенные настройки
+          </button>
+          <button type="button" onclick="startQuickBlackboxScan()"
+            class="px-4 py-2 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition whitespace-nowrap">
+            Запустить Blackbox-аудит
+          </button>
+        </div>
+      </section>
+
+      <!-- Таблица истории отдельных сканирований -->
+      <section class="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h3 class="text-sm font-semibold text-white">История сканирований (Tasks &amp; Reports)</h3>
+            <p class="text-[11px] text-slate-400">Выберите любой запуск, чтобы открыть его отдельный отчёт, граф Neo4j, Compliance и лог.</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <select id="scansModeFilter" onchange="loadScansList()"
+              class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 font-mono">
+              <option value="all">Все режимы</option>
+              <option value="unauthenticated">Только Blackbox</option>
+              <option value="authenticated">Только Authenticated</option>
+            </select>
+            <button type="button" onclick="loadScansList()"
+              class="px-2.5 py-1 text-xs rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 transition">
+              Обновить
+            </button>
+            <button type="button" onclick="clearAllScansHistory()"
+              class="px-2.5 py-1 text-xs rounded-md bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-900 transition">
+              Очистить историю
+            </button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-950/80 text-slate-400 font-medium uppercase tracking-wider text-[11px] border-b border-slate-800">
+              <tr>
+                <th class="px-4 py-2.5">Дата / Время</th>
+                <th class="px-4 py-2.5">Цель (Scope)</th>
+                <th class="px-3 py-2.5">Режим</th>
+                <th class="px-3 py-2.5">Статус</th>
+                <th class="px-3 py-2.5">Хосты</th>
+                <th class="px-4 py-2.5">Результаты</th>
+                <th class="px-4 py-2.5 text-right">Действия</th>
+              </tr>
+            </thead>
+            <tbody id="scansHistoryBody" class="divide-y divide-slate-800/60">
+              <tr>
+                <td colspan="7" class="text-center py-8 text-slate-500 font-mono text-xs">Загрузка истории сканирований...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ВКЛАДКА 2: ОТЧЁТ ВЫБРАННОГО СКАНА -->
+    <div id="view-report" class="hidden space-y-4">
+      <div id="reportEmptyState" class="bg-slate-900/60 border border-slate-800 rounded-xl p-8 text-center space-y-3">
+        <div class="text-sm font-semibold text-slate-200">Скан не выбран</div>
+        <p class="text-xs text-slate-400">Выберите интересующий запуск на вкладке «Сканирования» или запустите новый аудит.</p>
+        <button type="button" onclick="switchView('scans')" class="px-3.5 py-1.5 text-xs rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition">
+          Перейти к списку сканирований
+        </button>
+      </div>
+
+      <div id="scanResultsWorkspace" class="hidden space-y-4">
+      <!-- Шапка выбранного скана -->
+      <div id="activeScanBanner" class="bg-slate-900/70 border border-slate-800 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <button type="button" onclick="switchView('scans')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono text-[11px]">&larr; Сканирования</button>
+          <span id="reportScanTitle" class="font-semibold text-white font-mono"></span>
+          <span id="reportScanModeBadge" class="text-[10px] px-1.5 py-0.5 rounded font-mono border"></span>
+          <span id="reportScanTime" class="text-[11px] text-slate-400 font-mono"></span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <a id="reportLogLink" href="#" target="_blank" class="hidden px-2.5 py-1 rounded bg-slate-850 hover:bg-slate-800 text-cyan-400 border border-slate-700 font-mono text-[11px]">Лог (.log)</a>
+          <button type="button" onclick="switchView('graph')" class="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 font-medium text-[11px]">Граф атак &rarr;</button>
+          <button type="button" onclick="switchView('compliance')" class="px-2.5 py-1 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px]">Compliance &rarr;</button>
+        </div>
+      </div>
+
+      <!-- Метрики сканирования -->
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <!-- Всего объектов -->
       <div class="bg-slate-900/60 border border-slate-800/80 rounded-lg p-4">
@@ -266,6 +397,40 @@
         </table>
       </div>
     </section>
+
+      <!-- Внешние веб-находки (Импорт JSONL -> data/latest_web_findings.json) -->
+      <div id="web-findings-section" class="bg-slate-900/60 border border-slate-800 rounded-lg p-3.5">
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <div>
+            <h3 class="text-xs font-semibold text-white uppercase tracking-wider">Внешние веб-находки (External JSONL Import · latest_web_findings.json)</h3>
+            <div id="web-findings-meta" class="text-[11px] text-slate-400 mt-0.5">Импортированные записи внешнего веб-сканера.</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white cursor-pointer text-xs font-medium inline-flex items-center transition">
+              Импорт JSONL
+              <input type="file" id="web-findings-import-input" accept=".jsonl,.json,.ndjson,.txt" class="hidden">
+            </label>
+            <button type="button" id="web-findings-clear-btn" style="display:none;" class="px-2.5 py-1 rounded border border-slate-700 bg-slate-850 hover:bg-slate-800 text-slate-300 text-xs transition">Очистить</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400 text-[11px] uppercase">
+                <th class="py-1.5 px-2">Уровень</th>
+                <th class="py-1.5 px-2">Template / CVE</th>
+                <th class="py-1.5 px-2">Хост / URL</th>
+                <th class="py-1.5 px-2">Название и описание</th>
+                <th class="py-1.5 px-2">Статус проверки</th>
+                <th class="py-1.5 px-2">Рекомендация</th>
+              </tr>
+            </thead>
+            <tbody id="web-findings-body"></tbody>
+          </table>
+        </div>
+      </div>
+      </div>
+    </div>
   </main>
 
   <!-- Модальное окно: Параметры цели и Auto-Discovery -->
@@ -376,24 +541,24 @@
           </div>
         </div>
 
-        <!-- Доменные учётные данные -->
-        <div id="credentialsSection" class="p-3 bg-slate-950/40 rounded-lg border border-slate-800 space-y-2 transition">
+        <!-- Доменные учётные данные (только в режиме Authenticated, не сохраняются) -->
+        <div id="credentialsSection" class="hidden p-3 bg-slate-950/40 rounded-lg border border-slate-800 space-y-2 transition">
           <div class="flex items-center justify-between">
             <span class="text-slate-300 font-medium">Учетные данные для аудита</span>
-            <span id="unauthNote" class="text-[10px] text-slate-500 hidden">Не требуются в режиме Blackbox</span>
+            <span id="unauthNote" class="text-[10px] text-slate-500">Не сохраняются после сканирования</span>
           </div>
 
           <div class="grid grid-cols-2 gap-2">
             <div>
               <label class="block text-slate-400 text-[11px] mb-1">Имя пользователя (UPN / DOMAIN\user)</label>
-              <input id="cfg_username" type="text" placeholder="audit_user@domain.local"
+              <input id="cfg_username" type="text" autocomplete="off" placeholder="audit_user@domain.local"
                 class="w-full bg-slate-950 border border-slate-700/80 rounded-md px-2.5 py-1.5 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono text-xs" />
             </div>
             <div>
               <label class="block text-slate-400 text-[11px] mb-1">
-                Пароль <span id="hasPwdBadge" class="text-[10px] text-emerald-400 hidden">(сохранен)</span>
+                Пароль <span id="hasPwdBadge" class="text-[10px] text-emerald-400 hidden"></span>
               </label>
-              <input id="cfg_password" type="password" placeholder="Оставьте пустым, если не менялся"
+              <input id="cfg_password" type="password" autocomplete="new-password" placeholder="Введите пароль (не сохраняется)"
                 class="w-full bg-slate-950 border border-slate-700/80 rounded-md px-2.5 py-1.5 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-indigo-500 text-xs" />
             </div>
           </div>
@@ -594,20 +759,20 @@
     }
 
     function setScanMode(mode) {
-      if (mode === 'unauthenticated') {
+      if (mode !== 'authenticated') {
         $('modeUnauthRadio').checked = true;
         $('modeAuthRadio').checked = false;
         $('cardModeUnauth').className = 'border border-indigo-500 bg-indigo-950/20 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2';
         $('cardModeAuth').className = 'border border-slate-800 bg-slate-900/40 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2 opacity-60';
-        $('unauthNote').classList.remove('hidden');
-        $('credentialsSection').classList.add('opacity-40');
+        $('credentialsSection').classList.add('hidden');
+        $('cfg_username').value = '';
+        $('cfg_password').value = '';
       } else {
         $('modeAuthRadio').checked = true;
         $('modeUnauthRadio').checked = false;
         $('cardModeAuth').className = 'border border-indigo-500 bg-indigo-950/20 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2';
         $('cardModeUnauth').className = 'border border-slate-800 bg-slate-900/40 rounded-lg p-2.5 cursor-pointer transition flex items-start gap-2 opacity-60';
-        $('unauthNote').classList.add('hidden');
-        $('credentialsSection').classList.remove('opacity-40');
+        $('credentialsSection').classList.remove('hidden');
       }
     }
 
@@ -642,8 +807,8 @@
       targetDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
       targetText.textContent = activeScope;
 
-      $('statModeText').textContent = cfg.scan_mode === 'unauthenticated' ? 'Blackbox Recon' : 'Authenticated Audit';
-      if (typeof window.applyScanModeUI === 'function') window.applyScanModeUI(cfg.scan_mode || 'authenticated', currentDiscoveredHosts);
+      $('statModeText').textContent = (cfg.scan_mode || 'unauthenticated') === 'unauthenticated' ? 'Blackbox Recon' : 'Authenticated Audit';
+      if (typeof window.applyScanModeUI === 'function') window.applyScanModeUI(cfg.scan_mode || 'unauthenticated', currentDiscoveredHosts);
     }
 
     function populateTargetForm(cfg) {
@@ -651,7 +816,8 @@
       $('cfg_dc_ip').value = cfg.dc_ip || '';
       $('cfg_domain').value = cfg.domain || '';
       $('cfg_search_base').value = cfg.search_base || '';
-      $('cfg_username').value = cfg.username || '';
+      $('cfg_username').value = '';
+      $('cfg_password').value = '';
       $('cfg_ldap_port').value = cfg.ldap_port || 389;
       $('cfg_use_ssl').checked = !!cfg.use_ssl;
 
@@ -660,13 +826,8 @@
       $('cfg_audit_passwords').checked = cfg.audit_passwords !== false;
       $('cfg_audit_smb').checked = cfg.audit_smb !== false;
 
-      setScanMode(cfg.scan_mode || 'authenticated');
-
-      if (cfg.has_password) {
-        $('hasPwdBadge').classList.remove('hidden');
-      } else {
-        $('hasPwdBadge').classList.add('hidden');
-      }
+      setScanMode(cfg.scan_mode || 'unauthenticated');
+      $('hasPwdBadge').classList.add('hidden');
     }
 
     function openTargetModal() {
@@ -686,8 +847,8 @@
         dc_ip: $('cfg_dc_ip').value.trim(),
         domain: $('cfg_domain').value.trim(),
         search_base: $('cfg_search_base').value.trim(),
-        username: $('cfg_username').value.trim(),
-        password: $('cfg_password').value,
+        username: isUnauth ? '' : $('cfg_username').value.trim(),
+        password: isUnauth ? '' : $('cfg_password').value,
         ldap_port: parseInt($('cfg_ldap_port').value, 10) || 389,
         use_ssl: $('cfg_use_ssl').checked,
         use_mock: false,
@@ -740,11 +901,11 @@
       } else {
         spinner.classList.add('hidden');
         icon.classList.remove('hidden');
-        text.textContent = 'Запустить аудит';
+        text.textContent = 'Новое сканирование';
       }
     }
 
-    function showStatusAlert(type, title, message, meta = '') {
+    function showStatusAlert(type, title, message, meta = '', logFile = '') {
       const alert = $('statusAlert');
       const icon = $('statusIcon');
       const t = $('statusTitle');
@@ -766,7 +927,11 @@
 
       t.textContent = title;
       m.textContent = message;
-      metaEl.textContent = meta;
+      if (logFile) {
+        metaEl.innerHTML = `${esc(meta)} &bull; <a href="/api/logs/${encodeURIComponent(logFile)}" target="_blank" class="text-cyan-400 hover:underline">Лог (${esc(logFile)})</a>`;
+      } else {
+        metaEl.textContent = meta;
+      }
     }
 
     function updateKPIs(data) {
@@ -811,7 +976,7 @@
             <div class="flex items-center justify-between">
               <div>
                 <span class="font-mono font-semibold text-slate-100 text-xs">${esc(h.ip)}</span>
-                ${h.hostname ? `<div class="text-[11px] text-slate-400 font-mono">${esc(h.hostname)}</div>` : ''}
+                ${h.hostname && h.hostname !== h.ip ? `<div class="text-[11px] text-slate-400 font-mono">${esc(h.hostname)}</div>` : ''}
               </div>
               ${dcBadge}
             </div>
@@ -857,7 +1022,7 @@
       }
 
       filtered.sort((a, b) => {
-        const order = { critical: 1, high: 2, medium: 3, info: 4, safe: 5, none: 6 };
+        const order = { critical: 1, high: 2, medium: 3, low: 4, info: 5, safe: 6, none: 7 };
         return (order[a.severity] || 99) - (order[b.severity] || 99);
       });
 
@@ -878,6 +1043,9 @@
             break;
           case 'medium':
             severityBadge = '<span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800 font-mono text-[10px] font-medium">MEDIUM</span>';
+            break;
+          case 'low':
+            severityBadge = '<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono text-[10px] font-medium">LOW</span>';
             break;
           case 'info':
             severityBadge = '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono text-[10px]">INFO</span>';
@@ -951,6 +1119,7 @@
         (f.severity === 'critical' ? 'bg-rose-950 text-rose-300 border border-rose-800' :
          f.severity === 'high' ? 'bg-orange-950 text-orange-300 border border-orange-800' :
          f.severity === 'medium' ? 'bg-amber-950 text-amber-300 border border-amber-800' :
+         f.severity === 'low' ? 'bg-sky-950 text-sky-300 border border-sky-800' :
          'bg-slate-800 text-slate-300 border border-slate-700');
 
       $('detailModal').classList.remove('hidden');
@@ -960,18 +1129,298 @@
       $('detailModal').classList.add('hidden');
     }
 
-    async function fetchResults() {
+    let currentView = 'scans';
+    window.activeScanId = null;
+    window.activeScanData = null;
+    let loadedGraphFile = '';
+
+    function switchView(viewName) {
+      currentView = viewName || 'scans';
+      const views = ['scans', 'report', 'graph', 'compliance'];
+      views.forEach(v => {
+        const el = $('view-' + v);
+        if (!el) return;
+        if (v === currentView) {
+          el.classList.remove('hidden');
+        } else {
+          el.classList.add('hidden');
+        }
+      });
+
+      document.querySelectorAll('.view-tab').forEach(btn => {
+        const isActive = btn.dataset.view === currentView;
+        btn.className = isActive
+          ? 'view-tab px-3 py-1.5 rounded-md font-medium bg-indigo-600 text-white transition whitespace-nowrap'
+          : 'view-tab px-3 py-1.5 rounded-md font-medium text-slate-300 hover:bg-slate-800/80 transition whitespace-nowrap';
+      });
+
+      if (currentView === 'graph' || currentView === 'compliance') {
+        if (typeof window.ensureGraphLoadedForActiveScan === 'function') {
+          window.ensureGraphLoadedForActiveScan();
+        }
+      }
+      if (currentView === 'graph' && typeof window.fitGraphCanvas === 'function') {
+        setTimeout(() => window.fitGraphCanvas(), 80);
+      }
+    }
+    window.switchView = switchView;
+
+    function setQuickScanScope(val) {
+      const q = $('quickScopeInput');
+      if (q) q.value = val;
+      $('cfg_target_scope').value = val;
+    }
+
+    async function startQuickBlackboxScan() {
+      const q = $('quickScopeInput');
+      const scope = ((q && q.value) || (cachedConfig && cachedConfig.target_scope) || '').trim();
+      if (!scope) {
+        openTargetModal();
+        return;
+      }
+      const payload = {
+        target_scope: scope,
+        dc_ip: '',
+        domain: '',
+        search_base: '',
+        username: '',
+        password: '',
+        ldap_port: 389,
+        use_ssl: false,
+        use_mock: false,
+        scan_mode: 'unauthenticated',
+        audit_accounts: true,
+        audit_delegation: true,
+        audit_passwords: true,
+        audit_smb: true,
+      };
+      await triggerScan(payload);
+    }
+
+    function formatShortTime(iso) {
+      if (!iso) return '—';
       try {
-        const res = await fetch('/api/results');
+        const d = new Date(iso);
+        return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch (_) {
+        return String(iso).slice(0, 19);
+      }
+    }
+
+    async function loadScansList() {
+      const tbody = $('scansHistoryBody');
+      if (!tbody) return;
+      try {
+        const res = await fetch('/api/scans?limit=50');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const allScans = data.scans || [];
+        const modeFilter = ($('scansModeFilter') && $('scansModeFilter').value) || 'all';
+        const scans = modeFilter === 'all'
+          ? allScans
+          : allScans.filter(s => (s.scan_mode || 'unauthenticated') === modeFilter);
+        const cntEl = $('tabScansCount');
+        if (cntEl) cntEl.textContent = String(allScans.length);
+
+        if (scans.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="7" class="text-center py-10 text-slate-500 font-mono text-xs">Сканирований не найдено. Задайте цель выше и нажмите «Запустить Blackbox-аудит».</td></tr>`;
+          return;
+        }
+
+        tbody.innerHTML = scans.map(s => {
+          const isBB = (s.scan_mode || 'unauthenticated') === 'unauthenticated';
+          const modeBadge = isBB
+            ? '<span class="px-1.5 py-0.5 rounded bg-cyan-950/60 text-cyan-300 border border-cyan-800/60 font-mono text-[10px]">Blackbox</span>'
+            : '<span class="px-1.5 py-0.5 rounded bg-indigo-950/60 text-indigo-300 border border-indigo-800/60 font-mono text-[10px]">Authenticated</span>';
+          const stOk = s.status === 'ok' || s.status === 'done';
+          const statusBadge = stOk
+            ? '<span class="px-1.5 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-900 font-mono text-[10px]">Done</span>'
+            : `<span class="px-1.5 py-0.5 rounded bg-rose-950/60 text-rose-300 border border-rose-900 font-mono text-[10px]">${esc(s.status || 'error')}</span>`;
+          const isSelected = window.activeScanId === s.id;
+          const rowCls = isSelected ? 'bg-indigo-950/25 hover:bg-indigo-950/35 transition' : 'hover:bg-slate-850/50 transition';
+          const scopeText = s.target_scope || s.target_dc || s.target_domain || '—';
+          const logBtn = s.log_file
+            ? `<a href="/api/logs/${encodeURIComponent(s.log_file)}" target="_blank" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-cyan-400 border border-slate-700 font-mono text-[11px]">Лог</a>`
+            : '';
+          const graphBtn = s.graph_file
+            ? `<button type="button" onclick="openScan('${esc(s.id)}', 'graph')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-indigo-300 border border-slate-700 text-[11px]">Граф</button>`
+            : '';
+          return `
+            <tr class="${rowCls}">
+              <td class="px-4 py-2.5 font-mono text-[11px] text-slate-300 whitespace-nowrap">${esc(formatShortTime(s.finished_at || s.started_at))}</td>
+              <td class="px-4 py-2.5 font-mono">
+                <div class="font-semibold text-slate-100">${esc(scopeText)}</div>
+                <div class="text-[10px] text-slate-500">${esc(s.target_domain || s.target_dc || '')} &bull; #${esc(String(s.id || '').slice(0, 8))}</div>
+              </td>
+              <td class="px-3 py-2.5">${modeBadge}</td>
+              <td class="px-3 py-2.5">${statusBadge}</td>
+              <td class="px-3 py-2.5 font-mono text-slate-300">${s.hosts_count ?? 0}</td>
+              <td class="px-4 py-2.5 font-mono text-[11px]">
+                <span class="text-slate-300">Всего ${s.total ?? 0}</span> &bull;
+                <span class="text-rose-400 font-semibold">Уязв. ${s.vulnerable ?? 0}</span>
+                ${s.critical_count ? ` <span class="text-rose-300">(C:${s.critical_count})</span>` : ''}
+                ${s.high_count ? ` <span class="text-orange-300">(H:${s.high_count})</span>` : ''}
+                ${s.medium_count ? ` <span class="text-amber-300">(M:${s.medium_count})</span>` : ''}
+                &bull; <span class="text-emerald-400">Safe ${s.safe ?? 0}</span>
+              </td>
+              <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5">
+                  <button type="button" onclick="openScan('${esc(s.id)}', 'report')" class="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-[11px] transition">Открыть</button>
+                  ${graphBtn}
+                  ${logBtn}
+                  <button type="button" onclick="deleteScanRecord('${esc(s.id)}')" title="Удалить скан" class="px-1.5 py-1 rounded bg-slate-900 hover:bg-rose-950 text-slate-500 hover:text-rose-300 border border-slate-800 text-[11px] transition">&times;</button>
+                </div>
+              </td>
+            </tr>`;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-rose-400 font-mono text-xs">Ошибка загрузки списка сканирований: ${esc(e.message)}</td></tr>`;
+      }
+    }
+    window.loadScansList = loadScansList;
+
+    async function deleteScanRecord(scanId) {
+      if (!confirm('Удалить выбранный скан из истории?')) return;
+      try {
+        const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}`, { method: 'DELETE' });
         if (res.ok) {
-          const data = await res.json();
-          currentFindings = data.findings || [];
-          currentDiscoveredHosts = data.discovered_hosts || [];
-          updateKPIs(data);
-          renderDiscoveredHosts(currentDiscoveredHosts, data.target_scope);
-          renderTable();
-          if (typeof window.applyScanModeUI === 'function') window.applyScanModeUI(data.scan_mode || (cachedConfig && cachedConfig.scan_mode) || 'authenticated', currentDiscoveredHosts);
-          return data;
+          if (window.activeScanId === scanId) {
+            window.activeScanId = null;
+            window.activeScanData = null;
+            setResultsVisibility(false);
+          }
+          await loadScansList();
+        }
+      } catch (e) {
+        alert('Не удалось удалить скан: ' + e.message);
+      }
+    }
+    window.deleteScanRecord = deleteScanRecord;
+
+    async function clearAllScansHistory() {
+      if (!confirm('Удалить всю историю старых сканирований из базы? (Логи в папке logs/scans/ сохранятся на диске.)')) return;
+      try {
+        const res = await fetch('/api/scans', { method: 'DELETE' });
+        if (res.ok) {
+          window.activeScanId = null;
+          window.activeScanData = null;
+          setResultsVisibility(false);
+          await loadScansList();
+          showStatusAlert('done', 'История очищена', 'Можно запускать новое сканирование с чистого листа.');
+        }
+      } catch (e) {
+        alert('Ошибка очистки истории: ' + e.message);
+      }
+    }
+    window.clearAllScansHistory = clearAllScansHistory;
+
+    function setResultsVisibility(visible) {
+      const ws = $('scanResultsWorkspace');
+      const empty = $('reportEmptyState');
+      const graphEmpty = $('graphEmptyState');
+      const graphPanel = $('neo4j-graph-panel');
+      const compEmpty = $('complianceEmptyState');
+      const compPanel = $('complianceMainSection');
+      const chip = $('activeScanChip');
+
+      if (ws) ws.classList.toggle('hidden', !visible);
+      if (empty) empty.classList.toggle('hidden', visible);
+      if (graphEmpty) graphEmpty.classList.toggle('hidden', visible);
+      if (graphPanel) graphPanel.style.display = visible ? '' : 'none';
+      if (compEmpty) compEmpty.classList.toggle('hidden', visible);
+      if (compPanel) compPanel.style.display = visible ? '' : 'none';
+      if (chip) {
+        if (visible && window.activeScanData) {
+          chip.classList.remove('hidden');
+          chip.classList.add('flex');
+          const d = window.activeScanData;
+          $('activeScanChipText').textContent = `${d.target_scope || d.target_dc || 'Scan'} (${d.scan_mode === 'unauthenticated' ? 'Blackbox' : 'Auth'})`;
+        } else {
+          chip.classList.add('hidden');
+          chip.classList.remove('flex');
+        }
+      }
+    }
+
+    function applyOpenedScanToReport(data) {
+      window.activeScanId = data.id || null;
+      window.activeScanData = data;
+      currentFindings = data.findings || [];
+      currentDiscoveredHosts = data.discovered_hosts || [];
+
+      setResultsVisibility(true);
+      updateKPIs(data);
+      renderDiscoveredHosts(currentDiscoveredHosts, data.target_scope);
+      renderTable();
+
+      const scope = data.target_scope || data.target_dc || data.target_domain || 'Скан';
+      const isBB = (data.scan_mode || 'unauthenticated') === 'unauthenticated';
+      const titleEl = $('reportScanTitle');
+      const badgeEl = $('reportScanModeBadge');
+      const timeEl = $('reportScanTime');
+      const logLink = $('reportLogLink');
+
+      if (titleEl) titleEl.textContent = `${scope} (#${String(data.id || '').slice(0, 8)})`;
+      if (badgeEl) {
+        badgeEl.textContent = isBB ? 'Blackbox' : 'Authenticated';
+        badgeEl.className = isBB
+          ? 'text-[10px] px-1.5 py-0.5 rounded font-mono border bg-cyan-950/60 text-cyan-300 border-cyan-800'
+          : 'text-[10px] px-1.5 py-0.5 rounded font-mono border bg-indigo-950/60 text-indigo-300 border-indigo-800';
+      }
+      if (timeEl) timeEl.textContent = formatShortTime(data.finished_at || data.started_at);
+      if (logLink) {
+        if (data.log_file) {
+          logLink.href = `/api/logs/${encodeURIComponent(data.log_file)}`;
+          logLink.classList.remove('hidden');
+        } else {
+          logLink.classList.add('hidden');
+        }
+      }
+
+      if ($('exportBtn')) $('exportBtn').href = data.id ? `/api/export/csv?scan_id=${encodeURIComponent(data.id)}` : '/api/export/csv';
+      if ($('exportJsonBtn')) $('exportJsonBtn').href = data.id ? `/api/export/json?scan_id=${encodeURIComponent(data.id)}` : '/api/export/json';
+
+      if (typeof window.applyScanModeUI === 'function') {
+        window.applyScanModeUI(data.scan_mode || 'unauthenticated', currentDiscoveredHosts);
+      }
+    }
+
+    async function openScan(scanId, targetView = 'report') {
+      try {
+        const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        applyOpenedScanToReport(data);
+
+        // Если у выбранного скана есть свой снимок графа — загружаем именно его в Neo4j
+        if (data.graph_file && data.graph_file !== loadedGraphFile) {
+          try {
+            await fetch('/api/graph/ingest', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ filename: data.graph_file, clear_existing: true }),
+            });
+            loadedGraphFile = data.graph_file;
+          } catch (_) {}
+        }
+
+        if (typeof window.refreshGraphAnalytics === 'function') {
+          await window.refreshGraphAnalytics(data.id, data.graph_file || '');
+        }
+        await loadScansList();
+        switchView(targetView);
+      } catch (e) {
+        showStatusAlert('error', 'Ошибка открытия скана', e.message);
+      }
+    }
+    window.openScan = openScan;
+
+    async function fetchResults(includeSaved = false) {
+      try {
+        const url = includeSaved ? '/api/results?include_saved=true' : '/api/results';
+        const res = await fetch(url);
+        if (res.ok) {
+          return await res.json();
         }
       } catch (e) {
         console.error('Ошибка получения результатов:', e);
@@ -980,6 +1429,10 @@
     }
 
     async function triggerScan(targetConfigOverride = null) {
+      window.activeScanId = null;
+      window.activeScanData = null;
+      setResultsVisibility(false);
+      switchView('scans');
       setLoading(true);
       showStatusAlert('running', 'Аудит выполняется', 'Опрос Active Directory Domain Services...');
       
@@ -1020,14 +1473,18 @@
           clearInterval(pollInterval);
           pollInterval = null;
           setLoading(false);
-          const results = await fetchResults();
-          const vulnText = results ? `Найдено уязвимостей: ${results.vulnerable}` : 'Завершено';
-          showStatusAlert('done', 'Аудит завершен', `${vulnText}.`, new Date(status.finished_at).toLocaleTimeString());
+          await loadScansList();
+          if (status.scan_id) {
+            await openScan(status.scan_id, 'report');
+          }
+          const vulnCount = window.activeScanData ? window.activeScanData.vulnerable : 0;
+          showStatusAlert('done', 'Аудит завершен', `Найдено уязвимостей: ${vulnCount}.`, new Date(status.finished_at).toLocaleTimeString(), status.log_file || '');
         } else if (status.status === 'error') {
           clearInterval(pollInterval);
           pollInterval = null;
           setLoading(false);
-          showStatusAlert('error', 'Ошибка при сканировании', status.error || 'Неизвестная ошибка.');
+          await loadScansList();
+          showStatusAlert('error', 'Ошибка при сканировании', status.error || 'Неизвестная ошибка.', '', status.log_file || '');
         }
       } catch (e) {
         clearInterval(pollInterval);
@@ -1055,15 +1512,39 @@
 
     window.addEventListener('DOMContentLoaded', async () => {
       await loadConfig();
-      const initialData = await fetchResults();
-      if (initialData && initialData.status === 'running') {
-        setLoading(true);
-        pollInterval = setInterval(pollScanStatus, 1000);
+      if (cachedConfig && $('quickScopeInput') && (cachedConfig.target_scope || cachedConfig.dc_ip)) {
+        $('quickScopeInput').value = cachedConfig.target_scope || cachedConfig.dc_ip;
       }
+      // При открытии и перезагрузке всегда начинаем с чистой вкладки «Сканирования»
+      switchView('scans');
+      setResultsVisibility(false);
+      await loadScansList();
+
+      try {
+        const stRes = await fetch('/api/status');
+        if (stRes.ok) {
+          const st = await stRes.json();
+          if (st.status === 'running') {
+            setLoading(true);
+            showStatusAlert('running', 'Аудит выполняется', st.progress || 'Опрос Active Directory Domain Services...');
+            pollInterval = setInterval(pollScanStatus, 1000);
+          }
+        }
+      } catch (_) {}
     });
   </script>
 
-<section id="neo4j-graph-panel" style="margin:24px auto;max-width:1200px;padding:18px;border:1px solid #334155;border-radius:12px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
+<!-- ВКЛАДКА 3: ГРАФ АТАК И РИСК-АНАЛИТИКА -->
+<div id="view-graph" class="hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pb-6">
+<div id="graphEmptyState" class="bg-slate-900/60 border border-slate-800 rounded-xl p-8 text-center space-y-3 mt-2">
+  <div class="text-sm font-semibold text-slate-200">Граф атак не загружен — скан не выбран</div>
+  <p class="text-xs text-slate-400">Запустите новое сканирование или откройте конкретный запуск на вкладке «Сканирования», чтобы построить его граф Neo4j.</p>
+  <div class="flex items-center justify-center gap-2 pt-1">
+    <button type="button" onclick="openTargetModal()" class="px-3.5 py-1.5 text-xs rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition">+ Новое сканирование</button>
+    <button type="button" onclick="switchView('scans')" class="px-3.5 py-1.5 text-xs rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 transition">К списку сканирований</button>
+  </div>
+</div>
+<section id="neo4j-graph-panel" style="display:none;margin:8px auto 0;padding:18px;border:1px solid #334155;border-radius:12px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
     <div>
       <h2 style="margin:0;font-size:18px;font-weight:700;color:#f8fafc;">Neo4j Attack Graph &amp; Risk Analytics</h2>
@@ -1174,6 +1655,53 @@
   <!-- Результат симуляции What-If -->
   <div id="whatif-output" style="display:none;margin-bottom:16px;padding:12px;border-radius:8px;border:1px solid #6366f1;background:#1e1b4b;color:#e0e7ff;font-size:13px;"></div>
 
+  <!-- Оптимальный план устранения (Optimal Remediation Plan: Noisy-OR & Exact Min-Cut) -->
+  <div id="optimal-remediation-section" style="margin:12px 0 16px;padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <div>
+        <h3 style="margin:0;font-size:14px;color:#f8fafc;">Оптимальный план устранения (Optimal Remediation Plan · Noisy-OR &amp; Exact Min-Cut)</h3>
+        <div style="font-size:11px;color:#94a3b8;margin-top:2px;">Жадный критерий R(p)/c(e) и нижняя граница стоимости полного отсечения Tier Zero по алгоритму Эдмондса–Карпа.</div>
+      </div>
+      <span id="rem-plan-status-pill" style="padding:2px 8px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#38bdf8;font-size:11px;font-weight:600;">Загрузка...</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px;">
+      <div style="background:#020617;border:1px solid #1e293b;border-radius:6px;padding:8px 10px;">
+        <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Путей к Tier Zero</div>
+        <div id="rem-kpi-paths" style="font-size:17px;font-weight:700;color:#f8fafc;margin-top:2px;">—</div>
+      </div>
+      <div style="background:#020617;border:1px solid #1e293b;border-radius:6px;padding:8px 10px;">
+        <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Риск P<sub>T0</sub> (Noisy-OR)</div>
+        <div id="rem-kpi-prob" style="font-size:17px;font-weight:700;color:#fbbf24;margin-top:2px;">—</div>
+      </div>
+      <div style="background:#020617;border:1px solid #1e293b;border-radius:6px;padding:8px 10px;">
+        <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Стоимость Greedy / Min-Cut</div>
+        <div id="rem-kpi-cost" style="font-size:17px;font-weight:700;color:#38bdf8;margin-top:2px;">—</div>
+      </div>
+      <div style="background:#020617;border:1px solid #1e293b;border-radius:6px;padding:8px 10px;">
+        <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Коэффициент &rho; (Approx Ratio)</div>
+        <div id="rem-kpi-rho" style="font-size:17px;font-weight:700;color:#4ade80;margin-top:2px;">—</div>
+      </div>
+    </div>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+            <th style="padding:5px;">Шаг</th>
+            <th style="padding:5px;">Связь / Вектор</th>
+            <th style="padding:5px;">MITRE</th>
+            <th style="padding:5px;">c(e)</th>
+            <th style="padding:5px;">Eff</th>
+            <th style="padding:5px;">Эффект</th>
+            <th style="padding:5px;">Прогноз Score / P<sub>T0</sub></th>
+            <th style="padding:5px;">Рекомендация</th>
+          </tr>
+        </thead>
+        <tbody id="graph-remediation-plan-body"></tbody>
+      </table>
+    </div>
+    <div id="graph-exact-mincut-box" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;border:1px solid #334155;background:#020617;font-size:12px;color:#cbd5e1;"></div>
+  </div>
+
   <!-- Таблица Blast Radius (Радиус поражения) -->
   <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Радиус поражения и экспозиции (Blast Radius / Worst-Case Reachability)</h3>
   <div style="overflow-x:auto;margin-bottom:16px;">
@@ -1281,14 +1809,39 @@
     </div>
     <div id="evidence-card-preview" style="display:none;margin-top:12px;padding:14px;border-radius:8px;border:1px solid #1e293b;background:#020617;color:#e2e8f0;font-size:13px;"></div>
   </div>
+</section>
+</div>
+
+<!-- ВКЛАДКА 4: COMPLIANCE, ИНВЕНТАРЬ АКТИВОВ И DIFF -->
+<div id="view-compliance" class="hidden max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pb-6">
+<div id="complianceEmptyState" class="bg-slate-900/60 border border-slate-800 rounded-xl p-8 text-center space-y-3 mt-2">
+  <div class="text-sm font-semibold text-slate-200">Скан не выбран</div>
+  <p class="text-xs text-slate-400">Запустите новое сканирование или откройте запуск на вкладке «Сканирования», чтобы посмотреть CIS/NIST Compliance и инвентарь активов.</p>
+  <div class="flex items-center justify-center gap-2 pt-1">
+    <button type="button" onclick="openTargetModal()" class="px-3.5 py-1.5 text-xs rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition">+ Новое сканирование</button>
+    <button type="button" onclick="switchView('scans')" class="px-3.5 py-1.5 text-xs rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 transition">К списку сканирований</button>
+  </div>
+</div>
+<section id="complianceMainSection" style="display:none;margin:8px auto 0;padding:18px;border:1px solid #334155;border-radius:12px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+    <div>
+      <h2 style="margin:0;font-size:18px;font-weight:700;color:#f8fafc;">Соответствие стандартам, активы и сравнение «До / После»</h2>
+      <span id="compliance-scan-meta" style="font-size:12px;color:#94a3b8;">Выберите скан на вкладке «Сканирования» для оценки конкретного запуска.</span>
+    </div>
+    <button type="button" onclick="switchView('scans')" style="padding:6px 12px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:12px;">&larr; Все сканирования</button>
+  </div>
 
   <!-- Соответствие стандартам CIS / NIST и динамика -->
   <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin:12px 0 16px;">
     <div style="padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h3 style="margin:0;font-size:14px;color:#cbd5e1;">Соответствие CIS Benchmark &amp; NIST SP 800-53</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h3 style="margin:0;font-size:14px;color:#cbd5e1;">Соответствие CIS Benchmark &amp; NIST SP 800-53</h3>
+          <span id="compliance-mode-pill" style="padding:1px 6px;border-radius:4px;font-size:10px;border:1px solid #334155;background:#1e293b;color:#94a3b8;"></span>
+        </div>
         <span id="compliance-badge" style="font-size:13px;font-weight:700;color:#38bdf8;">—</span>
       </div>
+      <div id="compliance-mode-note" style="display:none;margin-bottom:8px;padding:6px 8px;border-radius:6px;border:1px solid #0e7490;background:#082f49;color:#bae6fd;font-size:11px;line-height:1.4;"></div>
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;">
           <thead>
@@ -1302,6 +1855,10 @@
           <tbody id="compliance-body"></tbody>
         </table>
       </div>
+      <details id="compliance-na-wrap" style="display:none;margin-top:8px;padding:6px 8px;border-radius:6px;border:1px solid #1e293b;background:#020617;font-size:11px;color:#94a3b8;">
+        <summary id="compliance-na-title" style="cursor:pointer;color:#cbd5e1;font-weight:600;">Неприменимые в Blackbox внутренние контроли AD (требуется Authenticated)</summary>
+        <div id="compliance-na-list" style="margin-top:6px;line-height:1.5;"></div>
+      </details>
     </div>
     <div style="padding:12px;border-radius:8px;border:1px solid #1e293b;background:#0f172a;">
       <h3 style="margin:0 0 8px;font-size:14px;color:#cbd5e1;">Динамика индекса защищённости по снимкам</h3>
@@ -1310,15 +1867,21 @@
   </div>
 
   <!-- Инвентарь активов и ОС AD -->
-  <h3 style="margin:12px 0 8px;font-size:14px;color:#cbd5e1;">Инвентарь хостов и ОС домена (Asset Inventory)</h3>
-  <div style="overflow-x:auto;margin-bottom:16px;">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:12px 0 8px;">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <h3 style="margin:0;font-size:14px;color:#cbd5e1;">Инвентарь хостов и ОС домена (Asset Inventory)</h3>
+      <span id="inventory-mode-pill" style="padding:1px 6px;border-radius:4px;font-size:10px;border:1px solid #334155;background:#1e293b;color:#94a3b8;"></span>
+    </div>
+    <span id="inventory-mode-note" style="font-size:11px;color:#94a3b8;"></span>
+  </div>
+  <div style="overflow-x:auto;margin-bottom:10px;">
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
       <thead>
         <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
           <th style="padding:6px;">Хост (FQDN)</th>
           <th style="padding:6px;">IP-адрес</th>
           <th style="padding:6px;">Роль</th>
-          <th style="padding:6px;">Операционная система</th>
+          <th style="padding:6px;">ОС / Обнаруженные службы</th>
           <th style="padding:6px;">LAPS</th>
           <th style="padding:6px;">Статус ОС</th>
           <th style="padding:6px;">Последний вход</th>
@@ -1327,6 +1890,25 @@
       <tbody id="graph-inventory-body"></tbody>
     </table>
   </div>
+  <details id="stale-auth-inventory-wrap" style="display:none;margin:0 0 12px;padding:8px 10px;border-radius:6px;border:1px solid #334155;background:#020617;font-size:12px;color:#94a3b8;">
+    <summary id="stale-auth-inventory-title" style="cursor:pointer;color:#fbbf24;font-weight:600;">Скрыт устаревший инвентарь прошлого Authenticated-скана</summary>
+    <div style="overflow-x:auto;margin-top:8px;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="border-bottom:1px solid #334155;text-align:left;color:#94a3b8;">
+            <th style="padding:5px;">Хост (FQDN)</th>
+            <th style="padding:5px;">IP-адрес</th>
+            <th style="padding:5px;">Роль</th>
+            <th style="padding:5px;">Операционная система</th>
+            <th style="padding:5px;">LAPS</th>
+            <th style="padding:5px;">Статус ОС</th>
+            <th style="padding:5px;">Последний вход</th>
+          </tr>
+        </thead>
+        <tbody id="stale-auth-inventory-body"></tbody>
+      </table>
+    </div>
+  </details>
   <div id="scanner-host-banner" style="margin-top:8px;padding:8px 10px;border-radius:6px;background:#020617;border:1px dashed #334155;color:#94a3b8;font-size:12px;"></div>
 
   <!-- Блок сравнения До / После -->
@@ -1342,6 +1924,7 @@
     <div id="diff-output" style="font-size:13px;color:#cbd5e1;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:10px;display:none;"></div>
   </div>
 </section>
+</div>
 
   <script src="/static/vis-network.min.js"></script>
   <script src="/static/graph_interactive.js"></script>
@@ -1377,8 +1960,12 @@
     }
   }
 
-  async function loadAllGraphData() {
+  let graphDataLoaded = false;
+
+  async function loadAllGraphData(scanIdOverride = null) {
     statusEl.textContent = "Загрузка данных из Neo4j...";
+    const sid = scanIdOverride || window.activeScanId || "";
+    const sidQuery = sid ? `?scan_id=${encodeURIComponent(sid)}` : "";
     try {
       const [mRes, pRes, cRes, tRes, bRes, iRes] = await Promise.all([
         fetch("/api/graph/metrics"),
@@ -1386,7 +1973,7 @@
         fetch("/api/graph/chokepoints?max_hops=6&limit=10"),
         fetch("/api/graph/topology"),
         fetch("/api/graph/blast-radius?max_hops=6&limit=10"),
-        fetch("/api/graph/inventory"),
+        fetch(`/api/graph/inventory${sidQuery}`),
       ]);
       const m = await mRes.json();
       const p = await pRes.json();
@@ -1394,13 +1981,33 @@
       const t = await tRes.json();
       const b = await bRes.json();
       const inv = await iRes.json();
-      let comp = { compliance_pct: 0, controls: [], history: [] };
+      let comp = { compliance_pct: 0, controls: [], history: [], scan_mode: "unauthenticated", note: "", not_applicable_controls: [] };
       try {
-        const cmpRes = await fetch("/api/graph/compliance");
+        const cmpRes = await fetch(`/api/graph/compliance${sidQuery}`);
         if (cmpRes.ok) comp = await cmpRes.json();
       } catch (_) {}
+      let remPlan = null;
+      try {
+        const rpRes = await fetch("/api/graph/remediation-plan?max_hops=6&max_steps=10");
+        if (rpRes.ok) remPlan = await rpRes.json();
+      } catch (_) {}
+      let webFnd = null;
+      try {
+        const wfRes = await fetch("/api/graph/web-findings");
+        if (wfRes.ok) webFnd = await wfRes.json();
+      } catch (_) {}
+      graphDataLoaded = true;
       lastTopology = t;
       renderGraphTopology(t);
+      const cmpMetaEl = document.getElementById("compliance-scan-meta");
+      if (cmpMetaEl) {
+        if (window.activeScanData) {
+          const d = window.activeScanData;
+          cmpMetaEl.textContent = `Анализ скана: ${d.target_scope || d.target_dc || ""} (#${String(d.id || "").slice(0, 8)}, ${d.scan_mode === "unauthenticated" ? "Blackbox" : "Authenticated"})`;
+        } else {
+          cmpMetaEl.textContent = "Данные по последнему доступному снимку. Выберите конкретный скан на вкладке «Сканирования».";
+        }
+      }
 
       const scoreEl = document.getElementById("kpi-sec-score");
       scoreEl.textContent = `${m.security_score} / 100`;
@@ -1471,13 +2078,39 @@
             </tr>`).join("");
         }
       }
+      renderRemediationPlan(remPlan);
+      renderWebFindings(webFnd);
+
       const cmpBadge = document.getElementById("compliance-badge");
       const cmpBody = document.getElementById("compliance-body");
+      const cmpPill = document.getElementById("compliance-mode-pill");
+      const cmpNote = document.getElementById("compliance-mode-note");
+      const cmpNaWrap = document.getElementById("compliance-na-wrap");
+      const cmpNaTitle = document.getElementById("compliance-na-title");
+      const cmpNaList = document.getElementById("compliance-na-list");
+      const isCompBlackbox = comp.scan_mode === "unauthenticated";
+      if (cmpPill) {
+        cmpPill.textContent = isCompBlackbox ? "Blackbox · Периметр" : "Authenticated · Политики AD";
+        cmpPill.style.color = isCompBlackbox ? "#22d3ee" : "#818cf8";
+        cmpPill.style.borderColor = isCompBlackbox ? "#0e7490" : "#4338ca";
+      }
+      if (cmpNote) {
+        if (isCompBlackbox) {
+          cmpNote.style.display = "block";
+          cmpNote.textContent = "Оценка выполнена по пассивным сетевым проверкам (Blackbox · периметр).";
+        } else if (comp.note) {
+          cmpNote.style.display = "block";
+          cmpNote.textContent = comp.note;
+        } else {
+          cmpNote.style.display = "none";
+          cmpNote.textContent = "";
+        }
+      }
       if (cmpBadge && cmpBody) {
         cmpBadge.textContent = `${comp.compliance_pct ?? 0}%`;
         const ctrls = comp.controls || [];
         cmpBody.innerHTML = ctrls.map(r => {
-          const col = r.status === "PASS" ? "#4ade80" : (r.status === "PARTIAL" ? "#fbbf24" : "#f87171");
+          const col = r.status === "PASS" ? "#4ade80" : (r.status === "PARTIAL" ? "#fbbf24" : (r.status === "FAIL" ? "#f87171" : "#94a3b8"));
           return `<tr style="border-bottom:1px solid #1e293b;">
             <td style="padding:5px;">${escHtml(r.control)}</td>
             <td style="padding:5px;color:#94a3b8;">${escHtml(r.cis)}</td>
@@ -1485,6 +2118,11 @@
             <td style="padding:5px;font-weight:700;color:${col};">${escHtml(r.status)}</td>
           </tr>`;
         }).join("");
+      }
+      if (cmpNaWrap && cmpNaList) {
+        // В Blackbox скрываем контроли, требующие Authenticated
+        cmpNaWrap.style.display = "none";
+        cmpNaList.innerHTML = "";
       }
       const trendEl = document.getElementById("score-trend-chart");
       if (trendEl) {
@@ -1510,27 +2148,68 @@
           </svg><div style="margin-top:6px;color:#64748b;">Снимков: ${hist.length} · Последний: <b>${hist[hist.length - 1].security_score}/100</b></div>`;
         }
       }
-            const sh = inv && inv.scanner_host;
-            const shEl = document.getElementById("scanner-host-banner");
-            if (sh && shEl) {
-              shEl.innerHTML = `Узел сканирования (вне домена): <b style="color:#e2e8f0;">${escHtml(sh.hostname || "")}</b> · IP: <span style="font-family:monospace;color:#38bdf8;">${escHtml(sh.ip || "")}</span> · ОС: ${escHtml(sh.os || "")}`;
-            }
-            const invBody = document.getElementById("graph-inventory-body");
+      const sh = inv && inv.scanner_host;
+      const shEl = document.getElementById("scanner-host-banner");
+      if (sh && shEl) {
+        shEl.innerHTML = `Узел сканирования (вне домена): <b style="color:#e2e8f0;">${escHtml(sh.hostname || "")}</b> · IP: <span style="font-family:monospace;color:#38bdf8;">${escHtml(sh.ip || "")}</span> · ОС: ${escHtml(sh.os || "")}`;
+      }
+      const invPill = document.getElementById("inventory-mode-pill");
+      const invNote = document.getElementById("inventory-mode-note");
+      const invBody = document.getElementById("graph-inventory-body");
+      const staleWrap = document.getElementById("stale-auth-inventory-wrap");
+      const staleTitle = document.getElementById("stale-auth-inventory-title");
+      const staleBody = document.getElementById("stale-auth-inventory-body");
+      const isInvBlackbox = inv && inv.scan_mode === "unauthenticated";
+      if (invPill) {
+        invPill.textContent = isInvBlackbox ? "Blackbox · Обнаруженные узлы" : "Authenticated · AD LDAP";
+        invPill.style.color = isInvBlackbox ? "#22d3ee" : "#818cf8";
+        invPill.style.borderColor = isInvBlackbox ? "#0e7490" : "#4338ca";
+      }
+      if (invNote) {
+        invNote.textContent = isInvBlackbox
+          ? "Узлы, обнаруженные в режиме Blackbox."
+          : (inv && inv.generated_at ? `Обновлено: ${inv.generated_at}` : "");
+      }
+      const renderInvRows = (list) => list.map(h => {
+        const lapsCell = h.role === "Domain Controller"
+          ? "—"
+          : (h.laps === null || h.laps === undefined
+              ? '<span style="color:#64748b;">—</span>'
+              : (h.laps ? '<span style="color:#4ade80;">Да</span>' : '<span style="color:#f59e0b;">Нет</span>'));
+        const eolCell = (h.is_eol === null || h.is_eol === undefined)
+          ? '<span style="color:#64748b;">—</span>'
+          : (h.is_eol ? '<span style="color:#ef4444;font-weight:700;">EOL (Устарела)</span>' : '<span style="color:#4ade80;">Поддерживается</span>');
+        return `
+          <tr style="border-bottom:1px solid #1e293b;">
+            <td style="padding:6px;font-weight:600;">${escHtml(h.hostname)}</td>
+            <td style="padding:6px;font-family:monospace;color:#38bdf8;">${escHtml(h.ip || "—")}</td>
+            <td style="padding:6px;color:${h.role === 'Domain Controller' ? '#f87171' : '#38bdf8'};">${escHtml(h.role)}</td>
+            <td style="padding:6px;">${escHtml(h.os)} <span style="color:#64748b;font-size:11px;">${escHtml(h.os_version || "")}</span></td>
+            <td style="padding:6px;">${lapsCell}</td>
+            <td style="padding:6px;">${eolCell}</td>
+            <td style="padding:6px;color:#94a3b8;">${escHtml(h.last_logon || "—")}</td>
+          </tr>`;
+      }).join("");
       if (invBody) {
         const hosts = (inv && inv.hosts) ? inv.hosts : [];
         if (hosts.length === 0) {
-          invBody.innerHTML = `<tr><td colspan="7" style="padding:8px;color:#94a3b8;">Запустите сканирование, чтобы собрать инвентарь хостов AD.</td></tr>`;
+          invBody.innerHTML = `<tr><td colspan="7" style="padding:8px;color:#94a3b8;">Запустите сканирование, чтобы собрать инвентарь хостов.</td></tr>`;
         } else {
-          invBody.innerHTML = hosts.map(h => `
-            <tr style="border-bottom:1px solid #1e293b;">
-              <td style="padding:6px;font-weight:600;">${escHtml(h.hostname)}</td>
-              <td style="padding:6px;font-family:monospace;color:#38bdf8;">${escHtml(h.ip || "—")}</td>
-              <td style="padding:6px;color:${h.role === 'Domain Controller' ? '#f87171' : '#38bdf8'};">${escHtml(h.role)}</td>
-              <td style="padding:6px;">${escHtml(h.os)} <span style="color:#64748b;font-size:11px;">${escHtml(h.os_version)}</span></td>
-              <td style="padding:6px;">${h.role === 'Domain Controller' ? '—' : (h.laps ? '<span style="color:#4ade80;">Да</span>' : '<span style="color:#f59e0b;">Нет</span>')}</td>
-              <td style="padding:6px;">${h.is_eol ? '<span style="color:#ef4444;font-weight:700;">EOL (Устарела)</span>' : '<span style="color:#4ade80;">Поддерживается</span>'}</td>
-              <td style="padding:6px;color:#94a3b8;">${escHtml(h.last_logon)}</td>
-            </tr>`).join("");
+          invBody.innerHTML = renderInvRows(hosts);
+        }
+      }
+      if (staleWrap && staleBody) {
+        const stale = inv && inv.stale_auth_inventory;
+        const allowAuth = !!(showAuthToggle && showAuthToggle.checked);
+        if (isInvBlackbox && allowAuth && stale && stale.available && Array.isArray(stale.hosts) && stale.hosts.length) {
+          staleWrap.style.display = "block";
+          if (staleTitle) {
+            staleTitle.textContent = `Устаревший инвентарь прошлого Authenticated-скана (${stale.total_hosts} хост(ов)${stale.generated_at ? `, от ${stale.generated_at}` : ""})`;
+          }
+          staleBody.innerHTML = renderInvRows(stale.hosts);
+        } else {
+          staleWrap.style.display = "none";
+          staleBody.innerHTML = "";
         }
       }
       statusEl.textContent = "Синхронизировано с Neo4j";
@@ -1538,6 +2217,194 @@
       statusEl.textContent = "Ошибка Neo4j API: " + e;
     }
   }
+
+  function renderRemediationPlan(plan) {
+    const statusPill = document.getElementById("rem-plan-status-pill");
+    const kpiPaths = document.getElementById("rem-kpi-paths");
+    const kpiProb = document.getElementById("rem-kpi-prob");
+    const kpiCost = document.getElementById("rem-kpi-cost");
+    const kpiRho = document.getElementById("rem-kpi-rho");
+    const tbody = document.getElementById("graph-remediation-plan-body");
+    const cutBox = document.getElementById("graph-exact-mincut-box");
+    if (!tbody) return;
+
+    if (!plan) {
+      if (statusPill) statusPill.textContent = "Недоступно";
+      tbody.innerHTML = `<tr><td colspan="8" style="padding:8px;color:#94a3b8;">Не удалось загрузить план оптимизации (/api/graph/remediation-plan).</td></tr>`;
+      if (cutBox) cutBox.style.display = "none";
+      return;
+    }
+
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
+    const rho = plan.approximation_ratio;
+    const rhoTxt = (rho !== null && rho !== undefined) ? String(rho) : "N/A";
+    if (kpiPaths) kpiPaths.textContent = `${plan.initial_paths ?? 0} → ${plan.remaining_paths ?? 0}`;
+    if (kpiProb) {
+      kpiProb.textContent = `${plan.initial_compromise_prob ?? 0} → ${plan.projected_compromise_prob ?? 0}`;
+      kpiProb.style.color = (plan.projected_compromise_prob || 0) === 0 ? "#4ade80" : "#fbbf24";
+    }
+    if (kpiCost) kpiCost.textContent = `${plan.total_operational_cost ?? 0} / ${plan.exact_min_cut_cost ?? 0}`;
+    if (kpiRho) {
+      kpiRho.textContent = rhoTxt;
+      kpiRho.style.color = (rho !== null && rho !== undefined && rho <= 1.0) ? "#4ade80" : "#fbbf24";
+    }
+    if (statusPill) {
+      if ((plan.initial_paths || 0) === 0) {
+        statusPill.textContent = "Путей к Tier Zero нет";
+        statusPill.style.color = "#4ade80";
+      } else if (plan.full_mitigation_achieved) {
+        statusPill.textContent = `Полное отсечение · ρ = ${rhoTxt}`;
+        statusPill.style.color = "#4ade80";
+      } else {
+        statusPill.textContent = `Частичное снижение · ост. ${plan.remaining_paths}`;
+        statusPill.style.color = "#fbbf24";
+      }
+    }
+
+    if (!steps.length) {
+      tbody.innerHTML = `<tr><td colspan="8" style="padding:8px;color:#86efac;">Активных путей эскалации к Tier Zero не обнаружено — дополнительный разрез графа не требуется.</td></tr>`;
+    } else {
+      tbody.innerHTML = steps.map(s => `
+        <tr style="border-bottom:1px solid #1e293b;vertical-align:top;">
+          <td style="padding:6px;font-weight:700;color:#f8fafc;">#${s.step}</td>
+          <td style="padding:6px;">
+            <div>${escHtml(s.from_node)} &rarr; <b>${escHtml(s.to_node)}</b></div>
+            <div style="font-family:monospace;font-size:11px;color:#f87171;">${escHtml(s.relation)}</div>
+          </td>
+          <td style="padding:6px;color:#fbbf24;font-family:monospace;">${escHtml(s.mitre_id || "N/A")}</td>
+          <td style="padding:6px;font-family:monospace;color:#cbd5e1;">${s.operational_cost}</td>
+          <td style="padding:6px;font-weight:700;color:#38bdf8;">${s.efficiency_ratio}</td>
+          <td style="padding:6px;">-${s.paths_eliminated} / ост. ${s.paths_remaining} <span style="color:#4ade80;">(${s.cumulative_reduction_pct}%)</span></td>
+          <td style="padding:6px;font-family:monospace;"><b>${s.projected_security_score}/100</b> · P=${s.projected_compromise_prob}</td>
+          <td style="padding:6px;font-family:monospace;font-size:11px;color:#cbd5e1;">${escHtml(s.remediation || "")}</td>
+        </tr>`).join("");
+    }
+
+    const cutEdges = Array.isArray(plan.exact_min_cut_edges) ? plan.exact_min_cut_edges : [];
+    if (cutBox) {
+      if (cutEdges.length) {
+        cutBox.style.display = "block";
+        cutBox.innerHTML = `
+          <div style="font-weight:600;color:#38bdf8;margin-bottom:4px;">Точный минимальный S–T разрез (алгоритм Эдмондса–Карпа, C* = ${plan.exact_min_cut_cost}):</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${cutEdges.map(ce => `<span style="padding:2px 7px;border-radius:4px;border:1px solid #334155;background:#0f172a;font-family:monospace;font-size:11px;">${escHtml(ce.from_node)} —[${escHtml(ce.relation)}]→ ${escHtml(ce.to_node)} (c=${ce.operational_cost})</span>`).join("")}
+          </div>`;
+      } else {
+        cutBox.style.display = "none";
+        cutBox.innerHTML = "";
+      }
+    }
+  }
+
+  function renderWebFindings(wf) {
+    const metaEl = document.getElementById("web-findings-meta");
+    const tbody = document.getElementById("web-findings-body");
+    const clearBtn = document.getElementById("web-findings-clear-btn");
+    if (!tbody) return;
+
+    const rows = (wf && Array.isArray(wf.findings)) ? wf.findings : [];
+    if (clearBtn) clearBtn.style.display = (wf && wf.available) ? "inline-block" : "none";
+
+    if (!wf || !wf.available || rows.length === 0) {
+      if (metaEl) {
+        metaEl.textContent = "Файл data/latest_web_findings.json отсутствует или пуст. Загрузите готовый JSONL-отчёт кнопкой «Импорт JSONL» (внешние утилиты из приложения не запускаются).";
+      }
+      tbody.innerHTML = `<tr><td colspan="6" style="padding:8px;color:#94a3b8;">Импортированных внешних веб-находок нет.</td></tr>`;
+      return;
+    }
+
+    if (metaEl) {
+      metaEl.innerHTML = `Источник: <b style="color:#e2e8f0;">${escHtml(wf.source || "external-jsonl")}</b> · Записей: <b>${wf.count ?? rows.length}</b>${wf.skipped_lines ? ` (пропущено строк: ${wf.skipped_lines})` : ""}${wf.imported_at ? ` · Импорт: ${escHtml(wf.imported_at)}` : ""} · <span style="color:#fbbf24;">Статус: unverified (не приравнено к прямой компрометации)</span>`;
+    }
+
+    const sevPalette = {
+      critical: { bg: "#450a0a", border: "#dc2626", color: "#fca5a5" },
+      high: { bg: "#431407", border: "#ea580c", color: "#fdba74" },
+      medium: { bg: "#451a03", border: "#d97706", color: "#fde68a" },
+      low: { bg: "#082f49", border: "#0284c7", color: "#7dd3fc" },
+      info: { bg: "#1e293b", border: "#475569", color: "#cbd5e1" },
+    };
+    tbody.innerHTML = rows.map(item => {
+      const sev = String(item.severity || "info").toLowerCase();
+      const pal = sevPalette[sev] || sevPalette.info;
+      const cves = Array.isArray(item.cve_ids) && item.cve_ids.length ? item.cve_ids.join(", ") : "";
+      return `
+        <tr style="border-bottom:1px solid #1e293b;vertical-align:top;">
+          <td style="padding:6px;"><span style="padding:1px 6px;border-radius:4px;border:1px solid ${pal.border};background:${pal.bg};color:${pal.color};font-family:monospace;font-size:10px;font-weight:700;">${escHtml(sev.toUpperCase())}</span></td>
+          <td style="padding:6px;font-family:monospace;">
+            <div style="color:#f8fafc;font-weight:600;">${escHtml(item.template_id || "—")}</div>
+            ${cves ? `<div style="color:#f87171;font-size:11px;">${escHtml(cves)}</div>` : ""}
+          </td>
+          <td style="padding:6px;font-family:monospace;color:#38bdf8;">
+            <div>${escHtml(item.host_ip || "—")}</div>
+            ${item.matched_at && item.matched_at !== item.host_ip ? `<div style="font-size:10px;color:#94a3b8;word-break:break-all;">${escHtml(item.matched_at)}</div>` : ""}
+          </td>
+          <td style="padding:6px;color:#e2e8f0;">
+            <div style="font-weight:600;">${escHtml(item.title || "")}</div>
+            ${item.description ? `<div style="font-size:11px;color:#94a3b8;margin-top:2px;">${escHtml(item.description)}</div>` : ""}
+          </td>
+          <td style="padding:6px;font-family:monospace;font-size:11px;color:#fbbf24;">${escHtml(item.verification_status || "external-import (unverified)")}</td>
+          <td style="padding:6px;font-size:11px;color:#cbd5e1;">${escHtml(item.remediation || "")}</td>
+        </tr>`;
+    }).join("");
+  }
+
+  const webImportInput = document.getElementById("web-findings-import-input");
+  if (webImportInput) {
+    webImportInput.addEventListener("change", async () => {
+      const file = webImportInput.files && webImportInput.files[0];
+      if (!file) return;
+      const metaEl = document.getElementById("web-findings-meta");
+      if (metaEl) metaEl.textContent = `Импорт ${file.name}...`;
+      try {
+        const res = await fetch(`/api/graph/import-web-findings?source=${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          body: file,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Ошибка импорта JSONL");
+        renderWebFindings({ available: true, ...data });
+      } catch (err) {
+        if (metaEl) metaEl.textContent = `Ошибка импорта JSONL: ${err.message}`;
+      } finally {
+        webImportInput.value = "";
+      }
+    });
+  }
+
+  const webClearBtn = document.getElementById("web-findings-clear-btn");
+  if (webClearBtn) {
+    webClearBtn.addEventListener("click", async () => {
+      try {
+        await fetch("/api/graph/web-findings", { method: "DELETE" });
+        renderWebFindings({ available: false, findings: [] });
+      } catch (_) {}
+    });
+  }
+
+  window.refreshGraphAnalytics = async (scanId = null, graphFile = "") => {
+    await loadSnapshots();
+    if (graphFile && fileSelect) {
+      const opts = Array.from(fileSelect.options).map(o => o.value);
+      if (opts.includes(graphFile)) fileSelect.value = graphFile;
+    }
+    await loadAllGraphData(scanId);
+  };
+
+  window.ensureGraphLoadedForActiveScan = async () => {
+    if (!window.activeScanId) return;
+    if (!graphDataLoaded) {
+      await loadSnapshots();
+      await loadAllGraphData(window.activeScanId);
+    }
+  };
+
+  window.fitGraphCanvas = () => {
+    if (visNetwork) {
+      visNetwork.redraw();
+      visNetwork.fit({ animation: false });
+    }
+  };
 
   document.getElementById("graph-ingest-btn").addEventListener("click", async () => {
     const fn = fileSelect.value;
@@ -2126,7 +2993,7 @@
   }
   if (proofRefreshBtn) proofRefreshBtn.addEventListener("click", loadProofHashes);
   if (proofReveal) proofReveal.addEventListener("change", loadProofHashes);
-  let activeScanMode = "authenticated";
+  let activeScanMode = "unauthenticated";
   let proofLoadedOnce = false;
   let lastDiscoveredHosts = [];
   const labProofPanel = document.getElementById("lab-proof-panel");
@@ -2199,27 +3066,24 @@
   window.applyScanModeUI = applyScanModeUI;
 
   if (showAuthToggle) {
-    showAuthToggle.addEventListener("change", () => applyScanModeUI(activeScanMode, lastDiscoveredHosts));
+    showAuthToggle.addEventListener("change", () => {
+      applyScanModeUI(activeScanMode, lastDiscoveredHosts);
+      if (graphDataLoaded) {
+        loadAllGraphData(window.activeScanId || null);
+      }
+    });
   }
 
   (async function initModeAwarePanels() {
-    let mode = "authenticated";
-    let hosts = [];
+    let mode = "unauthenticated";
     try {
-      const [cRes, rRes] = await Promise.all([fetch("/api/config"), fetch("/api/results")]);
+      const cRes = await fetch("/api/config");
       if (cRes.ok) {
         const cfg = await cRes.json();
         mode = cfg.scan_mode || mode;
       }
-      if (rRes.ok) {
-        const r = await rRes.json();
-        if (r.scan_mode) mode = r.scan_mode;
-        if (Array.isArray(r.discovered_hosts)) hosts = r.discovered_hosts;
-      }
     } catch (_) {}
-    await loadSnapshots();
-    await loadAllGraphData();
-    applyScanModeUI(mode, hosts);
+    applyScanModeUI(mode, []);
   })();
 })();
 </script>

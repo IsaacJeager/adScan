@@ -33,6 +33,8 @@ def init_db():
                 critical_count INTEGER DEFAULT 0,
                 high_count INTEGER DEFAULT 0,
                 medium_count INTEGER DEFAULT 0,
+                graph_file TEXT DEFAULT '',
+                log_file TEXT DEFAULT '',
                 error TEXT
             )
         """)
@@ -51,6 +53,10 @@ def init_db():
             conn.execute("ALTER TABLE scans ADD COLUMN discovered_hosts TEXT DEFAULT '[]'")
         if "medium_count" not in existing_cols:
             conn.execute("ALTER TABLE scans ADD COLUMN medium_count INTEGER DEFAULT 0")
+        if "graph_file" not in existing_cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN graph_file TEXT DEFAULT ''")
+        if "log_file" not in existing_cols:
+            conn.execute("ALTER TABLE scans ADD COLUMN log_file TEXT DEFAULT ''")
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS findings (
@@ -76,7 +82,13 @@ def init_db():
         conn.commit()
 
 
-def save_scan(scan_id: str, started_at: str, finished_at: str, scan_result) -> None:
+def save_scan(
+    scan_id: str,
+    started_at: str,
+    finished_at: str,
+    scan_result,
+    log_file: str = "",
+) -> None:
     """Сохранение результатов сканирования в SQLite."""
     init_db()
     with get_connection() as conn:
@@ -85,8 +97,9 @@ def save_scan(scan_id: str, started_at: str, finished_at: str, scan_result) -> N
             INSERT OR REPLACE INTO scans (
                 id, started_at, finished_at, status, target_dc, target_domain,
                 target_scope, scan_mode, discovered_hosts,
-                total, vulnerable, safe, critical_count, high_count, medium_count, error
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                total, vulnerable, safe, critical_count, high_count, medium_count,
+                graph_file, log_file, error
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             scan_id,
             started_at,
@@ -95,7 +108,7 @@ def save_scan(scan_id: str, started_at: str, finished_at: str, scan_result) -> N
             getattr(scan_result, "target_dc", ""),
             getattr(scan_result, "target_domain", ""),
             getattr(scan_result, "target_scope", ""),
-            getattr(scan_result, "scan_mode", "authenticated"),
+            getattr(scan_result, "scan_mode", "unauthenticated"),
             discovered_hosts_json,
             scan_result.total,
             scan_result.vulnerable,
@@ -103,6 +116,8 @@ def save_scan(scan_id: str, started_at: str, finished_at: str, scan_result) -> N
             getattr(scan_result, "critical_count", 0),
             getattr(scan_result, "high_count", 0),
             getattr(scan_result, "medium_count", 0),
+            getattr(scan_result, "graph_file", "") or "",
+            log_file or "",
             scan_result.error,
         ))
 
@@ -135,6 +150,42 @@ def save_scan(scan_id: str, started_at: str, finished_at: str, scan_result) -> N
         conn.commit()
 
 
+def _hydrate_scan_row(conn: sqlite3.Connection, scan_row: sqlite3.Row) -> Dict[str, Any]:
+    scan_dict = dict(scan_row)
+    try:
+        scan_dict["discovered_hosts"] = json.loads(scan_dict.get("discovered_hosts") or "[]")
+    except Exception:
+        scan_dict["discovered_hosts"] = []
+
+    findings_rows = conn.execute("""
+        SELECT category, username, display_name, status, vulnerability, severity, description, remediation
+        FROM findings WHERE scan_id = ?
+    """, (scan_dict["id"],)).fetchall()
+
+    scan_dict["findings"] = [dict(r) for r in findings_rows]
+    return scan_dict
+
+
+def get_scan_by_id(scan_id: str) -> Optional[Dict[str, Any]]:
+    """Получение полных результатов конкретного сканирования по его ID."""
+    init_db()
+    with get_connection() as conn:
+        scan_row = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        if not scan_row:
+            return None
+        return _hydrate_scan_row(conn, scan_row)
+
+
+def delete_scan(scan_id: str) -> bool:
+    """Удаляет запись сканирования и связанные находки из SQLite."""
+    init_db()
+    with get_connection() as conn:
+        conn.execute("DELETE FROM findings WHERE scan_id = ?", (scan_id,))
+        cur = conn.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def get_latest_scan() -> Optional[Dict[str, Any]]:
     """Получение результатов последнего успешного сканирования."""
     init_db()
@@ -146,29 +197,27 @@ def get_latest_scan() -> Optional[Dict[str, Any]]:
         if not scan_row:
             return None
 
-        scan_dict = dict(scan_row)
-        try:
-            scan_dict["discovered_hosts"] = json.loads(scan_dict.get("discovered_hosts") or "[]")
-        except Exception:
-            scan_dict["discovered_hosts"] = []
-
-        findings_rows = conn.execute("""
-            SELECT category, username, display_name, status, vulnerability, severity, description, remediation
-            FROM findings WHERE scan_id = ?
-        """, (scan_dict["id"],)).fetchall()
-
-        scan_dict["findings"] = [dict(r) for r in findings_rows]
-        return scan_dict
+        return _hydrate_scan_row(conn, scan_row)
 
 
-def get_scan_history(limit: int = 10) -> List[Dict[str, Any]]:
+def get_scan_history(limit: int = 30) -> List[Dict[str, Any]]:
     """Получение списка последних сканирований без подробностей находок."""
     init_db()
     with get_connection() as conn:
         rows = conn.execute("""
             SELECT id, started_at, finished_at, status, target_dc, target_domain,
-                   target_scope, scan_mode,
-                   total, vulnerable, safe, critical_count, high_count, medium_count, error
+                   target_scope, scan_mode, discovered_hosts,
+                   total, vulnerable, safe, critical_count, high_count, medium_count,
+                   graph_file, log_file, error
             FROM scans ORDER BY datetime(started_at) DESC LIMIT ?
         """, (limit,)).fetchall()
-        return [dict(r) for r in rows]
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            try:
+                hosts = json.loads(d.pop("discovered_hosts") or "[]")
+            except Exception:
+                hosts = []
+            d["hosts_count"] = len(hosts)
+            out.append(d)
+        return out

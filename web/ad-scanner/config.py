@@ -6,15 +6,15 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# --- Параметры из .env (без жестко зашитых учетных данных) ---
+# --- Параметры из .env (дефолтный режим: Blackbox без предсохранённых учётных данных) ---
 DC_IP         = os.getenv("DC_IP", "")
 TARGET_SCOPE  = os.getenv("TARGET_SCOPE", DC_IP)
 DOMAIN        = os.getenv("DOMAIN", "")
 SEARCH_BASE   = os.getenv("SEARCH_BASE", "")
-USERNAME      = os.getenv("LDAP_USER", "")
-PASSWORD      = os.getenv("LDAP_PASSWORD", "")
+USERNAME      = ""
+PASSWORD      = ""
 USE_MOCK      = os.getenv("USE_MOCK", "0") == "1"
-SCAN_MODE     = os.getenv("SCAN_MODE", "authenticated")  # "authenticated" | "unauthenticated"
+SCAN_MODE     = os.getenv("SCAN_MODE", "unauthenticated")  # "unauthenticated" | "authenticated"
 
 LDAP_PORT     = int(os.getenv("LDAP_PORT", "389"))
 USE_SSL       = os.getenv("USE_SSL", "0") == "1"

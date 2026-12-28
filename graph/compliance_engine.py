@@ -73,7 +73,76 @@ CONTROLS: List[Dict[str, Any]] = [
 ]
 
 
-def evaluate_compliance(findings: List[Dict[str, Any]], tier_zero_paths: int = 0) -> Dict[str, Any]:
+BLACKBOX_CONTROLS: List[Dict[str, Any]] = [
+    {
+        "id": "BB-ANON-LDAP",
+        "title": "Anonymous LDAP Search Disabled",
+        "cis": "CIS AD 2.3 / LDAP",
+        "nist": "AC-3, CM-7",
+        "pattern": r"anonymous ldap",
+        "weight": 20,
+    },
+    {
+        "id": "BB-SMB-SIGN",
+        "title": "SMB Signing Required (NTLM Relay Protection)",
+        "cis": "CIS 2.3.9.2",
+        "nist": "SC-8, SC-23",
+        "pattern": r"smb signing",
+        "weight": 20,
+    },
+    {
+        "id": "BB-SMBV1",
+        "title": "Deprecated SMBv1 Disabled",
+        "cis": "CIS MS Baseline",
+        "nist": "CM-7, SI-2",
+        "pattern": r"smbv1",
+        "weight": 15,
+    },
+    {
+        "id": "BB-LDAPS",
+        "title": "LDAPS Available with Strong TLS (1.2/1.3)",
+        "cis": "CIS 2.3.11",
+        "nist": "SC-8, SC-13",
+        "pattern": r"ldaps|weak ldaps",
+        "weight": 15,
+    },
+    {
+        "id": "BB-DNS-AXFR",
+        "title": "Unauthorized DNS Zone Transfer (AXFR) Blocked",
+        "cis": "CIS DNS Security",
+        "nist": "SC-7, CM-7",
+        "pattern": r"axfr|zone transfer",
+        "weight": 10,
+    },
+    {
+        "id": "BB-MGMT-EXP",
+        "title": "Remote Management Surface Restricted (WinRM / RDP)",
+        "cis": "CIS 9.1 / PAW",
+        "nist": "SC-7, AC-17",
+        "pattern": r"winrm|rdp exposed",
+        "weight": 10,
+    },
+    {
+        "id": "BB-WEB-EXP",
+        "title": "Web Services & Admin Panels Hardened (Tomcat / ADCS / Version)",
+        "cis": "CIS App / Web",
+        "nist": "CM-7, SI-2",
+        "pattern": r"esc8|tomcat|potential cve|service version disclosure",
+        "weight": 10,
+    },
+]
+
+NON_SNAPSHOT_FILES = {"latest_inventory.json", "service_advisories.json", "latest_web_findings.json"}
+
+
+def evaluate_compliance(
+    findings: List[Dict[str, Any]],
+    tier_zero_paths: int = 0,
+    scan_mode: str = "authenticated",
+) -> Dict[str, Any]:
+    mode = "unauthenticated" if str(scan_mode or "").lower() == "unauthenticated" else "authenticated"
+    active_controls = BLACKBOX_CONTROLS if mode == "unauthenticated" else CONTROLS
+
     vuln_texts = [
         f"{f.get('vulnerability', '')} {f.get('description', '')}".lower()
         for f in findings
@@ -81,10 +150,10 @@ def evaluate_compliance(findings: List[Dict[str, Any]], tier_zero_paths: int = 0
     ]
 
     matrix: List[Dict[str, Any]] = []
-    total_weight = sum(c["weight"] for c in CONTROLS)
+    total_weight = sum(c["weight"] for c in active_controls)
     earned_weight = 0.0
 
-    for ctrl in CONTROLS:
+    for ctrl in active_controls:
         matched = [t for t in vuln_texts if re.search(ctrl["pattern"], t)]
         hits = len(matched)
         if hits == 0:
@@ -117,10 +186,39 @@ def evaluate_compliance(findings: List[Dict[str, Any]], tier_zero_paths: int = 0
     partial = sum(1 for r in matrix if r["status"] == "PARTIAL")
     failed = sum(1 for r in matrix if r["status"] == "FAIL")
 
+    not_applicable: List[Dict[str, Any]] = []
+    note = ""
+    if mode == "unauthenticated":
+        note = (
+            "Оценка выполнена только по пассивным сетевым проверкам (Blackbox). "
+            "Внутренние политики AD (AS-REP, Kerberoasting, Lockout, MAQ, парольные политики) "
+            "не оцениваются без учётных данных."
+        )
+        not_applicable = [
+            {
+                "id": c["id"],
+                "control": c["title"],
+                "cis": c["cis"],
+                "nist": c["nist"],
+                "status": "N/A (Auth)",
+                "hits": 0,
+            }
+            for c in CONTROLS
+        ]
+
     return {
+        "scan_mode": mode,
+        "note": note,
         "compliance_pct": score_pct,
-        "summary": {"pass": passed, "partial": partial, "fail": failed, "total": len(matrix)},
+        "summary": {
+            "pass": passed,
+            "partial": partial,
+            "fail": failed,
+            "not_applicable": len(not_applicable),
+            "total": len(matrix),
+        },
         "controls": matrix,
+        "not_applicable_controls": not_applicable,
     }
 
 
@@ -128,7 +226,10 @@ def build_score_history(data_dir: Path, limit: int = 12) -> List[Dict[str, Any]]
     if not data_dir.exists():
         return []
     files = sorted(
-        (f for f in data_dir.glob("*.json") if f.name != "latest_inventory.json" and not f.name.startswith("bh_import_")),
+        (
+            f for f in data_dir.glob("*.json")
+            if f.name not in NON_SNAPSHOT_FILES and not f.name.startswith("bh_import_")
+        ),
         key=lambda f: f.stat().st_mtime,
     )[-limit:]
 

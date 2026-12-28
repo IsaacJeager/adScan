@@ -220,18 +220,23 @@ def compute_paths_from_topology(
             continue
         queue = deque([(src_id, [src_node["label"]], [])])
         visited = {src_id}
+        seen_tz_paths: Set[Tuple[Tuple[str, ...], Tuple[str, ...]]] = set()
         while queue:
             curr, p_nodes, p_edges = queue.popleft()
             if len(p_edges) >= max_hops:
                 continue
             for edge in adj.get(curr, []):
                 nxt = edge["to_id"]
-                if nxt in visited or nxt not in node_map:
+                if nxt not in node_map:
                     continue
                 nxt_node = node_map[nxt]
                 new_nodes = p_nodes + [nxt_node["label"]]
                 new_edges = p_edges + [edge["relation"]]
                 if nxt in tz_ids:
+                    sig = (tuple(new_nodes), tuple(new_edges))
+                    if sig in seen_tz_paths:
+                        continue
+                    seen_tz_paths.add(sig)
                     scored = score_attack_path(new_edges, source_name=src_node["label"], hops=len(new_edges))
                     results.append(
                         {
@@ -244,6 +249,9 @@ def compute_paths_from_topology(
                             "severity": scored["severity"],
                         }
                     )
+                    continue
+                if nxt in visited:
+                    continue
                 visited.add(nxt)
                 queue.append((nxt, new_nodes, new_edges))
 
@@ -570,6 +578,7 @@ def compute_optimal_remediation_plan(
                 "paths_remaining": after_cnt,
                 "cumulative_reduction_pct": cum_pct,
                 "projected_security_score": next_score,
+                "projected_compromise_prob": compute_noisy_or_risk(next_paths),
             }
         )
         current_paths = next_paths

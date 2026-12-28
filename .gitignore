@@ -18,3 +18,4 @@ commands
 data/*.json
 !data/diplom_live.json
 artifacts/
+logs/
