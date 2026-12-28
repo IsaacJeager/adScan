@@ -526,3 +526,61 @@ def test_diff_scans_by_id_compares_findings_and_graphs(tmp_path):
         assert diff["security_score_delta"] > 0
         assert diff["paths_before"] == 1
         assert diff["paths_after"] == 0
+
+
+def test_live_discovery_graph_and_per_scan_attack_graph(tmp_path):
+    import asyncio
+    import database
+    import graph_routes
+    import main
+
+    main.STATE.reset_live_graph("192.168.10.0/24")
+    main.STATE.record_live_event(
+        "host",
+        {
+            "ip": "192.168.10.10",
+            "hostname": "WIN-VG40QU2H943.diplom.local",
+            "domain": "diplom.local",
+            "is_dc": True,
+            "open_ports": [80, 389, 5985],
+            "services": ["HTTP", "LDAP", "WinRM-HTTP"],
+        },
+    )
+    main.STATE.record_live_event(
+        "finding",
+        {
+            "username": "Service@192.168.10.10:80",
+            "display_name": "Microsoft iis 10.0 (192.168.10.10:80)",
+            "status": "vulnerable",
+            "vulnerability": "Service Version Disclosure (iis 10.0)",
+            "severity": "low",
+            "category": "network",
+        },
+    )
+
+    live = asyncio.run(main.get_live_discovery_graph())
+    assert live["stats"]["hosts"] == 1
+    assert live["stats"]["ports"] == 3
+    assert live["stats"]["vulnerable"] == 1
+    node_ids = {n["id"] for n in live["nodes"]}
+    assert "scope" in node_ids
+    assert "host:192.168.10.10" in node_ids
+    assert "port:192.168.10.10:80" in node_ids
+    assert "domain:diplom.local" in node_ids
+
+    db_file = tmp_path / "scan_graph.db"
+    gf = tmp_path / "scan_20261228_120000_cccccccc.json"
+    gf.write_text(
+        '{"schema_version":"2.0","domain":"diplom.local","nodes":[{"id":"unauth_net","label":"[Unauthenticated Network]","isTierZero":false},{"id":"dc:192.168.10.10","label":"DC01","isTierZero":true}],"edges":[{"from":"unauth_net","to":"dc:192.168.10.10","relation":"EXPOSED_WINRM_HTTP"}]}',
+        encoding="utf-8",
+    )
+    with patch.object(database, "DB_PATH", db_file), patch.object(graph_routes, "DATA_DIR", tmp_path):
+        database.init_db()
+        res = scanner.ScanResult(status="ok", target_scope="192.168.10.10", scan_mode="unauthenticated", graph_file=gf.name)
+        database.save_scan("cccccccc11111111", "2026-12-28T12:00:00Z", "2026-12-28T12:00:10Z", res)
+
+        g = asyncio.run(main.get_scan_attack_graph("cccccccc11111111"))
+        assert g["available"] is True
+        assert g["nodes_count"] == 2
+        assert g["edges_count"] == 1
+        assert g["edges"][0]["relation"] == "EXPOSED_WINRM_HTTP"

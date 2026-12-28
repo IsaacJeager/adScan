@@ -53,6 +53,180 @@ class ScanState:
         self.target_scope: str = ""
         self.log_file: Optional[str] = None
         self.report_file: Optional[str] = None
+        self.live_nodes: Dict[str, Dict[str, Any]] = {}
+        self.live_edges: Dict[str, Dict[str, Any]] = {}
+        self.live_feed: List[Dict[str, Any]] = []
+        self._live_dc_ip: str = ""
+
+    def reset_live_graph(self, scope: str):
+        scope_label = scope or "Target Scope"
+        self.live_nodes = {
+            "scope": {
+                "id": "scope",
+                "label": scope_label,
+                "kind": "Scope",
+                "title": f"Область сканирования: {scope_label}",
+            }
+        }
+        self.live_edges = {}
+        self.live_feed = [
+            {
+                "ts": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+                "kind": "Scope",
+                "node_id": "scope",
+                "text": f"Старт разведки: {scope_label}",
+            }
+        ]
+        self._live_dc_ip = ""
+
+    def record_live_event(self, kind: str, payload: Dict[str, Any]):
+        import re as _re
+
+        now_t = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        if kind == "host":
+            ip = str(payload.get("ip") or "").strip()
+            if not ip:
+                return
+            hostname = str(payload.get("hostname") or ip).strip()
+            is_dc = bool(payload.get("is_dc"))
+            domain = str(payload.get("domain") or "").strip()
+            if is_dc:
+                self._live_dc_ip = ip
+
+            hid = f"host:{ip}"
+            lbl = f"{hostname}\n({ip})" if hostname and hostname != ip else ip
+            self.live_nodes[hid] = {
+                "id": hid,
+                "label": lbl,
+                "kind": "DC" if is_dc else "Host",
+                "title": f"{'Domain Controller' if is_dc else 'Host'}: {hostname} ({ip})",
+            }
+            self.live_edges[f"scope->{hid}"] = {
+                "id": f"scope->{hid}",
+                "from": "scope",
+                "to": hid,
+                "label": "DC" if is_dc else "HOST",
+                "kind": "discovery",
+            }
+            self.live_feed.append({
+                "ts": now_t,
+                "kind": "DC" if is_dc else "Host",
+                "node_id": hid,
+                "text": f"Найден {'DC' if is_dc else 'хост'}: {hostname} ({ip})",
+            })
+
+            if domain:
+                did = f"domain:{domain.lower()}"
+                if did not in self.live_nodes:
+                    self.live_nodes[did] = {
+                        "id": did,
+                        "label": domain,
+                        "kind": "Domain",
+                        "title": f"Домен Active Directory: {domain}",
+                    }
+                    self.live_feed.append({
+                        "ts": now_t,
+                        "kind": "Domain",
+                        "node_id": did,
+                        "text": f"Обнаружен домен AD: {domain}",
+                    })
+                self.live_edges[f"{hid}->{did}"] = {
+                    "id": f"{hid}->{did}",
+                    "from": hid,
+                    "to": did,
+                    "label": "DOMAIN",
+                    "kind": "domain",
+                }
+
+            ports = payload.get("open_ports") or []
+            services = payload.get("services") or []
+            for idx, p in enumerate(ports):
+                svc = services[idx] if idx < len(services) else str(p)
+                pid = f"port:{ip}:{p}"
+                self.live_nodes[pid] = {
+                    "id": pid,
+                    "label": f"{p}/{svc}",
+                    "kind": "Service",
+                    "title": f"Открытый порт {p}/tcp ({svc}) на {hostname} ({ip})",
+                }
+                self.live_edges[f"{hid}->{pid}"] = {
+                    "id": f"{hid}->{pid}",
+                    "from": hid,
+                    "to": pid,
+                    "label": f":{p}",
+                    "kind": "port",
+                }
+            if ports:
+                self.live_feed.append({
+                    "ts": now_t,
+                    "kind": "Service",
+                    "node_id": hid,
+                    "text": f"Порты {ip}: {', '.join(str(p) for p in ports)}",
+                })
+        elif kind == "finding":
+            uname = str(payload.get("username") or "").strip()
+            if not uname:
+                return
+            status = str(payload.get("status") or "safe").lower()
+            sev = str(payload.get("severity") or "info").lower()
+            disp = str(payload.get("display_name") or uname)
+            vuln = str(payload.get("vulnerability") or "")
+            cat = str(payload.get("category") or "network")
+
+            # Определяем родительский узел (порт -> хост -> DC -> scope)
+            ip_m = _re.search(r"(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?", uname)
+            parent_id = "scope"
+            if ip_m:
+                found_ip = ip_m.group(1)
+                found_port = ip_m.group(2)
+                if found_port and f"port:{found_ip}:{found_port}" in self.live_nodes:
+                    parent_id = f"port:{found_ip}:{found_port}"
+                elif f"host:{found_ip}" in self.live_nodes:
+                    parent_id = f"host:{found_ip}"
+                else:
+                    self.live_nodes[f"host:{found_ip}"] = {
+                        "id": f"host:{found_ip}",
+                        "label": found_ip,
+                        "kind": "Host",
+                        "title": f"Хост: {found_ip}",
+                    }
+                    self.live_edges[f"scope->host:{found_ip}"] = {
+                        "id": f"scope->host:{found_ip}",
+                        "from": "scope",
+                        "to": f"host:{found_ip}",
+                        "label": "HOST",
+                        "kind": "discovery",
+                    }
+                    parent_id = f"host:{found_ip}"
+            elif self._live_dc_ip and f"host:{self._live_dc_ip}" in self.live_nodes:
+                parent_id = f"host:{self._live_dc_ip}"
+
+            fid = f"obj:{uname}:{vuln[:24] or status}"
+            node_kind = "FindingVuln" if status == "vulnerable" else "FindingSafe"
+            short_lbl = disp if len(disp) <= 28 else (uname if len(uname) <= 28 else uname[:25] + "...")
+            self.live_nodes[fid] = {
+                "id": fid,
+                "label": short_lbl,
+                "kind": node_kind,
+                "severity": sev,
+                "title": f"[{status.upper()}/{sev.upper()}] {disp}" + (f" — {vuln}" if vuln else ""),
+            }
+            self.live_edges[f"{parent_id}->{fid}"] = {
+                "id": f"{parent_id}->{fid}",
+                "from": parent_id,
+                "to": fid,
+                "label": sev.upper() if status == "vulnerable" else "OK",
+                "kind": "vuln" if status == "vulnerable" else "safe",
+            }
+            self.live_feed.append({
+                "ts": now_t,
+                "kind": node_kind,
+                "severity": sev,
+                "node_id": fid,
+                "text": f"{disp}: {vuln}" if vuln else f"{disp} (OK)",
+            })
+            if len(self.live_feed) > 120:
+                self.live_feed = self.live_feed[-120:]
 
 
 STATE = ScanState()
@@ -138,6 +312,7 @@ async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
             STATE.target_scope = active_scope
             STATE.log_file = log_filename
             STATE.report_file = report_filename
+            STATE.reset_live_graph(active_scope)
 
         log.info(
             "=== Старт сканирования %s | scope=%s | mode=%s | dc_ip=%s | domain=%s ===",
@@ -153,13 +328,17 @@ async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
                 STATE.progress_pct = max(0, min(100, int(pct)))
                 STATE.progress = msg
 
+        def _event_cb(kind: str, payload: Dict[str, Any]):
+            if STATE.scan_id == scan_id:
+                STATE.record_live_event(kind, payload)
+
         loop = asyncio.get_running_loop()
         try:
             if target_cfg.use_mock:
                 result: ScanResult = await loop.run_in_executor(None, scanner_mock.run_scanner, target_cfg)
             else:
                 result: ScanResult = await loop.run_in_executor(
-                    None, lambda: scanner.run_scanner(target_cfg, progress_cb=_progress_cb)
+                    None, lambda: scanner.run_scanner(target_cfg, progress_cb=_progress_cb, event_cb=_event_cb)
                 )
         except Exception as e:
             log.exception("Непредвиденная ошибка в процессе сканирования")
@@ -564,6 +743,83 @@ async def list_scans(limit: int = 50):
         if not sc.get("log_file") and id8 in log_by_id8:
             sc["log_file"] = log_by_id8[id8]
     return {"count": len(scans), "scans": scans}
+
+
+@app.get("/api/live-graph")
+async def get_live_discovery_graph():
+    """Возвращает живой граф обнаруженных хостов, портов, сервисов и объектов текущего сканирования."""
+    nodes = list(STATE.live_nodes.values())
+    edges = list(STATE.live_edges.values())
+    hosts_cnt = sum(1 for n in nodes if n.get("kind") in ("DC", "Host"))
+    ports_cnt = sum(1 for n in nodes if n.get("kind") == "Service")
+    vuln_cnt = sum(1 for n in nodes if n.get("kind") == "FindingVuln")
+    safe_cnt = sum(1 for n in nodes if n.get("kind") == "FindingSafe")
+    return {
+        "scan_id": STATE.scan_id,
+        "status": STATE.status,
+        "progress": STATE.progress,
+        "progress_pct": STATE.progress_pct,
+        "target_scope": STATE.target_scope,
+        "nodes": nodes,
+        "edges": edges,
+        "feed": STATE.live_feed[-40:],
+        "stats": {
+            "hosts": hosts_cnt,
+            "ports": ports_cnt,
+            "vulnerable": vuln_cnt,
+            "safe": safe_cnt,
+            "total_nodes": len(nodes),
+        },
+    }
+
+
+@app.get("/api/scans/{scan_id}/graph")
+async def get_scan_attack_graph(scan_id: str):
+    """Возвращает граф атаки конкретного сканирования из data/<graph_file> без перезаписи Neo4j."""
+    from graph.ingest import load_graph_export
+    from graph_routes import DATA_DIR
+
+    sc = database.get_scan_by_id(scan_id)
+    if not sc:
+        raise HTTPException(status_code=404, detail=f"Сканирование не найдено: {scan_id}")
+
+    gf = str(sc.get("graph_file") or "").strip()
+    if not gf or not (DATA_DIR / gf).is_file():
+        id8 = str(sc.get("id") or "")[:8]
+        matches = list(DATA_DIR.glob(f"scan_*_{id8}.json")) if (id8 and DATA_DIR.exists()) else []
+        gf = matches[0].name if matches else ""
+
+    if not gf:
+        return {"scan_id": scan_id, "graph_file": "", "available": False, "nodes": [], "edges": []}
+
+    payload = load_graph_export(DATA_DIR / gf)
+    nodes = [
+        {
+            "id": n["id"],
+            "label": n.get("name") or n["id"],
+            "high_value": bool(n.get("high_value")),
+            "labels": n.get("labels") or ["ADObject"],
+        }
+        for n in payload.get("nodes", [])
+    ]
+    edges = [
+        {
+            "from_id": e["src"],
+            "to_id": e["dst"],
+            "relation": e["type"],
+            "weight": float(e.get("weight", 1.0)),
+        }
+        for e in payload.get("edges", [])
+    ]
+    return {
+        "scan_id": scan_id,
+        "graph_file": gf,
+        "available": True,
+        "nodes_count": len(nodes),
+        "edges_count": len(edges),
+        "nodes": nodes,
+        "edges": edges,
+    }
 
 
 @app.get("/api/scans/{scan_id}")

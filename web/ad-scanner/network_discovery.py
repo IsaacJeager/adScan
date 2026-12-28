@@ -632,7 +632,11 @@ def verify_dc_ip(
     }
 
 
-def auto_discover_target(target_scope: str, use_mock: bool = False) -> Dict[str, Any]:
+def auto_discover_target(
+    target_scope: str,
+    use_mock: bool = False,
+    on_host_found: Optional[Any] = None,
+) -> Dict[str, Any]:
     """
     Основная функция Auto-Discovery Active Directory:
     1. При use_mock=True возвращает демонстрационные данные.
@@ -770,6 +774,12 @@ def auto_discover_target(target_scope: str, use_mock: bool = False) -> Dict[str,
                 "discovered_hosts": [],
             }
 
+    if verified_dc and on_host_found:
+        try:
+            on_host_found(verified_dc)
+        except Exception:
+            pass
+
     return {
         "status": "ok",
         "target_scope": target_scope,
@@ -786,6 +796,7 @@ def auto_discover_target(target_scope: str, use_mock: bool = False) -> Dict[str,
                 target_scope,
                 exclude_ips=[verified_dc["ip"]],
                 dns_server=verified_dc["ip"],
+                on_host_found=on_host_found,
             )
             if "/" in target_scope
             else [verified_dc]
@@ -909,6 +920,7 @@ def scan_subnet_for_member_hosts(
     timeout: float = 0.35,
     max_workers: int = 12,
     dns_server: Optional[str] = None,
+    on_host_found: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
     Пассивное обнаружение доменных рабочих станций и серверов (не DC) в подсети CIDR
@@ -956,7 +968,7 @@ def scan_subnet_for_member_hosts(
                     if smb_dom:
                         domain = smb_dom
 
-        return {
+        host_item = {
             "ip": ip,
             "hostname": hostname,
             "domain": domain,
@@ -965,6 +977,12 @@ def scan_subnet_for_member_hosts(
             "open_ports": sorted(open_p),
             "services": [AD_PORTS.get(port, str(port)) for port in sorted(open_p)],
         }
+        if on_host_found:
+            try:
+                on_host_found(host_item)
+            except Exception:
+                pass
+        return host_item
 
     found: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:

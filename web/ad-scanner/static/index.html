@@ -33,6 +33,7 @@
     ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: #334155; }
   </style>
+  <script src="/static/vis-network.min.js"></script>
 </head>
 <body class="h-full flex flex-col bg-slate-950 text-slate-200 font-sans antialiased selection:bg-indigo-600 selection:text-white">
 
@@ -155,6 +156,41 @@
         <span id="statusProgressPct" class="text-[10px] font-mono text-cyan-300 w-9 text-right">5%</span>
       </div>
     </div>
+
+    <!-- Интерактивный Live Discovery Graph рядом с Progress Bar (объекты, IP, машины, порты, сервисы в реальном времени) -->
+    <section id="liveDiscoveryPanel" class="hidden bg-slate-900/70 border border-cyan-900/60 rounded-xl overflow-hidden shadow-lg">
+      <div class="px-4 py-2.5 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between gap-3 flex-wrap">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <span id="livePulseDot" class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+          <span class="text-xs font-semibold text-white">Живая карта обнаружения (Live Discovery Graph)</span>
+          <span id="liveStatsBadges" class="text-[11px] font-mono text-cyan-300">Хосты: 0 · Порты: 0 · Объекты: 0</span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap text-[11px]">
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-orange-400"></span>Сеть</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-rose-500"></span>DC</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-cyan-400"></span>Машина</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Порт/Сервис</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Находка</span>
+          <button type="button" onclick="fitLiveDiscoveryGraph()" class="px-2 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">Масштаб</button>
+          <button type="button" onclick="hideLiveDiscoveryPanel()" class="px-2 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-400 border border-slate-700">Скрыть</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-3">
+        <div class="lg:col-span-2 border-b lg:border-b-0 lg:border-r border-slate-800 bg-slate-950 relative">
+          <div id="live-discovery-canvas" style="width:100%;height:340px;background:#020617;"></div>
+          <div id="live-discovery-info" class="px-3 py-1.5 border-t border-slate-800/80 text-[11px] font-mono text-slate-400 bg-slate-900/80">
+            Узлы и открытые порты появляются автоматически по мере сканирования. Кликните на узел для деталей.
+          </div>
+        </div>
+        <div class="flex flex-col bg-slate-950/60" style="max-height:372px;">
+          <div class="px-3 py-2 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+            <span>Лента обнаружений</span>
+            <span id="liveFeedCount" class="font-mono text-slate-500">0</span>
+          </div>
+          <div id="liveDiscoveryFeed" class="flex-1 overflow-y-auto p-2 space-y-1 text-[11px] font-mono"></div>
+        </div>
+      </div>
+    </section>
 
     <!-- ВКЛАДКА 1: СКАНИРОВАНИЯ (OpenVAS Tasks & Reports — стартовый экран) -->
     <div id="view-scans" class="space-y-4">
@@ -340,6 +376,29 @@
         <div id="scopeLabelMeta" class="text-[11px] font-mono text-slate-400"></div>
       </div>
       <div id="discoveredHostsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2"></div>
+    </section>
+
+    <!-- Граф атаки конкретного скана прямо внутри «Отчёта скана» -->
+    <section id="reportAttackGraphCard" class="bg-slate-900/60 border border-slate-800 rounded-lg overflow-hidden">
+      <div class="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-xs font-semibold text-white">Граф атаки этого скана (связи с уязвимостями)</span>
+          <span id="reportGraphMeta" class="text-[11px] font-mono text-slate-400"></span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="reportGraphLayout" onchange="renderReportAttackGraphFromCache()"
+            class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 font-mono">
+            <option value="hierarchical">Слева → Направо</option>
+            <option value="force">Свободная</option>
+          </select>
+          <button type="button" onclick="fitReportAttackGraph()" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-mono">Масштаб</button>
+          <button type="button" onclick="switchView('graph')" class="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 text-[11px] font-medium">Полная аналитика &rarr;</button>
+        </div>
+      </div>
+      <div id="report-attack-graph-canvas" style="width:100%;height:330px;background:#020617;"></div>
+      <div id="report-attack-graph-info" class="px-3.5 py-1.5 border-t border-slate-800 text-[11px] font-mono text-slate-400 bg-slate-950/70">
+        Кликните по узлу или связи, чтобы увидеть детали уязвимости.
+      </div>
     </section>
 
     <!-- Фильтры и поиск -->
@@ -681,6 +740,7 @@
             <option value="WARNING">WARNING</option>
             <option value="ERROR">ERROR</option>
           </select>
+          <button type="button" id="logOpenGraphBtn" class="hidden px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium">Граф атаки этого скана</button>
           <a id="logDownloadLink" href="#" download class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-mono">Скачать</a>
           <button type="button" onclick="closeLogViewer()" class="text-slate-400 hover:text-white text-lg px-1.5">&times;</button>
         </div>
@@ -990,19 +1050,39 @@
     }
 
     let cachedLogLines = [];
-    async function openLogViewer(filename) {
+    let cachedScansForLogs = [];
+    async function openLogViewer(filename, explicitScanId = '') {
       if (!filename) return;
       const modal = $('logViewerModal');
       const title = $('logModalTitle');
       const meta = $('logModalMeta');
       const body = $('logModalBody');
       const dl = $('logDownloadLink');
+      const graphBtn = $('logOpenGraphBtn');
       if (!modal || !body) return;
 
       if (title) title.textContent = filename;
       if (dl) {
         dl.href = `/api/logs/${encodeURIComponent(filename)}`;
         dl.download = filename;
+      }
+      if (graphBtn) {
+        let matchedScanId = explicitScanId || '';
+        if (!matchedScanId && cachedScansForLogs.length) {
+          const hit = cachedScansForLogs.find(s => s.log_file === filename)
+            || cachedScansForLogs.find(s => filename.includes(String(s.id || '').slice(0, 8)));
+          if (hit) matchedScanId = hit.id;
+        }
+        if (matchedScanId) {
+          graphBtn.classList.remove('hidden');
+          graphBtn.onclick = () => {
+            closeLogViewer();
+            openScan(matchedScanId, 'report');
+          };
+        } else {
+          graphBtn.classList.add('hidden');
+          graphBtn.onclick = null;
+        }
       }
       if ($('logSearchInput')) $('logSearchInput').value = '';
       if ($('logLevelFilter')) $('logLevelFilter').value = 'ALL';
@@ -1022,6 +1102,324 @@
       }
     }
     window.openLogViewer = openLogViewer;
+
+    // --- Live Discovery Graph (рядом с прогресс-баром во время сканирования) ---
+    let liveNet = null;
+    let liveNodesDS = null;
+    let liveEdgesDS = null;
+    let liveNodeIdsSeen = new Set();
+
+    function hideLiveDiscoveryPanel() {
+      const p = $('liveDiscoveryPanel');
+      if (p) p.classList.add('hidden');
+    }
+    window.hideLiveDiscoveryPanel = hideLiveDiscoveryPanel;
+
+    function fitLiveDiscoveryGraph() {
+      if (liveNet) liveNet.fit({ animation: { duration: 300 } });
+    }
+    window.fitLiveDiscoveryGraph = fitLiveDiscoveryGraph;
+
+    function focusLiveNode(nodeId) {
+      if (!liveNet || !nodeId) return;
+      try {
+        liveNet.selectNodes([nodeId]);
+        liveNet.focus(nodeId, { scale: 1.2, animation: { duration: 350 } });
+      } catch (_) {}
+    }
+    window.focusLiveNode = focusLiveNode;
+
+    function resetLiveDiscoveryUI() {
+      const panel = $('liveDiscoveryPanel');
+      if (panel) panel.classList.remove('hidden');
+      const dot = $('livePulseDot');
+      if (dot) dot.className = 'w-2 h-2 rounded-full bg-cyan-400 animate-pulse';
+      liveNodeIdsSeen = new Set();
+      if (liveNet) { liveNet.destroy(); liveNet = null; }
+      liveNodesDS = null;
+      liveEdgesDS = null;
+      if ($('liveDiscoveryFeed')) $('liveDiscoveryFeed').innerHTML = '';
+      if ($('liveStatsBadges')) $('liveStatsBadges').textContent = 'Хосты: 0 · Порты: 0 · Объекты: 0';
+    }
+
+    function styleLiveNode(n) {
+      const k = n.kind || 'Host';
+      let color = { background: '#06b6d4', border: '#67e8f9' };
+      let shape = 'box';
+      let size = 16;
+      if (k === 'Scope') {
+        color = { background: '#f97316', border: '#fed7aa' };
+        shape = 'triangle';
+        size = 20;
+      } else if (k === 'DC') {
+        color = { background: '#dc2626', border: '#fbbf24' };
+        shape = 'diamond';
+        size = 22;
+      } else if (k === 'Domain') {
+        color = { background: '#9333ea', border: '#d8b4fe' };
+        shape = 'hexagon';
+        size = 18;
+      } else if (k === 'Service') {
+        color = { background: '#0284c7', border: '#7dd3fc' };
+        shape = 'box';
+        size = 12;
+      } else if (k === 'FindingVuln') {
+        const sev = String(n.severity || '').toLowerCase();
+        color = (sev === 'critical' || sev === 'high')
+          ? { background: '#991b1b', border: '#f87171' }
+          : (sev === 'medium' ? { background: '#92400e', border: '#fbbf24' } : { background: '#075985', border: '#38bdf8' });
+        shape = 'dot';
+        size = 13;
+      } else if (k === 'FindingSafe') {
+        color = { background: '#166534', border: '#4ade80' };
+        shape = 'dot';
+        size = 10;
+      }
+      return {
+        id: n.id,
+        label: n.label,
+        title: n.title || n.label,
+        shape,
+        size,
+        color,
+        borderWidth: (k === 'DC' || k === 'Scope') ? 2.5 : 1.5,
+        font: { color: '#f8fafc', size: k === 'Service' ? 10 : 12, strokeWidth: 3, strokeColor: '#020617' },
+        _raw: n,
+      };
+    }
+
+    function styleLiveEdge(e) {
+      const k = e.kind || 'discovery';
+      const col = k === 'vuln' ? '#f87171' : (k === 'safe' ? '#4ade80' : (k === 'port' ? '#38bdf8' : '#64748b'));
+      return {
+        id: e.id,
+        from: e.from,
+        to: e.to,
+        label: e.label || '',
+        arrows: 'to',
+        dashes: k === 'domain' || k === 'safe',
+        width: k === 'vuln' ? 2.2 : 1.3,
+        color: { color: col, highlight: '#fbbf24' },
+        font: { color: col, size: 9, strokeWidth: 2, strokeColor: '#020617', align: 'horizontal' },
+      };
+    }
+
+    async function pollLiveDiscoveryGraph() {
+      const canvas = $('live-discovery-canvas');
+      if (!canvas || typeof vis === 'undefined') return;
+      try {
+        const res = await fetch('/api/live-graph');
+        if (!res.ok) return;
+        const g = await res.json();
+        const nodes = g.nodes || [];
+        const edges = g.edges || [];
+        if (!nodes.length) return;
+
+        const panel = $('liveDiscoveryPanel');
+        if (panel) panel.classList.remove('hidden');
+
+        const st = g.stats || {};
+        if ($('liveStatsBadges')) {
+          $('liveStatsBadges').textContent = `Хосты: ${st.hosts || 0} · Порты: ${st.ports || 0} · Уязв.: ${st.vulnerable || 0} · Безоп.: ${st.safe || 0}`;
+        }
+        if (g.status !== 'running' && $('livePulseDot')) {
+          $('livePulseDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+        }
+
+        const styledNodes = nodes.map(styleLiveNode);
+        const styledEdges = edges.map(styleLiveEdge);
+
+        if (!liveNet) {
+          liveNodesDS = new vis.DataSet(styledNodes);
+          liveEdgesDS = new vis.DataSet(styledEdges);
+          liveNet = new vis.Network(canvas, { nodes: liveNodesDS, edges: liveEdgesDS }, {
+            physics: {
+              enabled: true,
+              solver: 'barnesHut',
+              barnesHut: { gravitationalConstant: -2400, centralGravity: 0.35, springLength: 120, springConstant: 0.05, damping: 0.35, avoidOverlap: 0.6 },
+            },
+            interaction: { hover: true, tooltipDelay: 120 },
+          });
+          liveNet.on('click', (params) => {
+            const infoEl = $('live-discovery-info');
+            if (!infoEl) return;
+            if (params.nodes.length) {
+              const raw = liveNodesDS.get(params.nodes[0])?._raw;
+              if (raw) infoEl.innerHTML = `<b class="text-white">${esc(raw.kind)}:</b> ${esc(raw.title || raw.label)}`;
+            }
+          });
+          styledNodes.forEach(n => liveNodeIdsSeen.add(n.id));
+        } else {
+          let addedNew = false;
+          styledNodes.forEach(n => {
+            if (!liveNodeIdsSeen.has(n.id)) {
+              liveNodeIdsSeen.add(n.id);
+              addedNew = true;
+            }
+          });
+          liveNodesDS.update(styledNodes);
+          liveEdgesDS.update(styledEdges);
+          if (addedNew) {
+            setTimeout(() => { if (liveNet) liveNet.fit({ animation: { duration: 300 } }); }, 250);
+          }
+        }
+
+        const feedEl = $('liveDiscoveryFeed');
+        const feed = (g.feed || []).slice().reverse();
+        if ($('liveFeedCount')) $('liveFeedCount').textContent = String(feed.length);
+        if (feedEl) {
+          feedEl.innerHTML = feed.map(item => {
+            const col = item.kind === 'DC' ? 'text-rose-300 border-rose-900/50'
+              : item.kind === 'Host' ? 'text-cyan-300 border-cyan-900/50'
+              : item.kind === 'Service' ? 'text-sky-300 border-sky-900/50'
+              : item.kind === 'FindingVuln' ? 'text-amber-300 border-amber-900/50'
+              : item.kind === 'FindingSafe' ? 'text-emerald-300 border-emerald-900/50'
+              : 'text-slate-300 border-slate-800';
+            return `<button type="button" onclick="focusLiveNode('${esc(item.node_id)}')" class="w-full text-left px-2 py-1 rounded bg-slate-900/80 hover:bg-slate-800 border ${col} transition block"><span class="text-slate-500 mr-1.5">${esc(item.ts)}</span>${esc(item.text)}</button>`;
+          }).join('');
+        }
+      } catch (_) {}
+    }
+
+    // --- Встроенный граф атаки конкретного скана на вкладке «Отчёт скана» ---
+    let reportGraphNet = null;
+    let lastReportGraphPayload = null;
+
+    function fitReportAttackGraph() {
+      if (reportGraphNet) reportGraphNet.fit({ animation: { duration: 300 } });
+    }
+    window.fitReportAttackGraph = fitReportAttackGraph;
+
+    function renderReportAttackGraphFromCache() {
+      const canvas = $('report-attack-graph-canvas');
+      const infoEl = $('report-attack-graph-info');
+      const metaEl = $('reportGraphMeta');
+      if (!canvas) return;
+      const payload = lastReportGraphPayload;
+      if (!payload || !payload.available || !payload.nodes || !payload.nodes.length) {
+        if (reportGraphNet) { reportGraphNet.destroy(); reportGraphNet = null; }
+        canvas.innerHTML = '<div class="flex items-center justify-center h-full text-xs font-mono text-slate-500">Графовый снимок для этого скана отсутствует.</div>';
+        if (metaEl) metaEl.textContent = 'нет графа';
+        return;
+      }
+      if (typeof vis === 'undefined') return;
+      if (metaEl) metaEl.textContent = `${payload.nodes_count} узл. · ${payload.edges_count} связей · ${payload.graph_file}`;
+
+      const isHier = ($('reportGraphLayout') && $('reportGraphLayout').value) === 'hierarchical';
+      const visNodes = payload.nodes.map(n => {
+        const labels = n.labels || [];
+        let color = { background: '#3b82f6', border: '#1d4ed8' };
+        let shape = 'dot';
+        let size = 16;
+        let level = 1;
+        if (n.high_value) {
+          color = { background: '#dc2626', border: '#fbbf24' };
+          shape = 'diamond';
+          size = 22;
+          level = 2;
+        } else if (String(n.id).startsWith('entrypoint:') || String(n.id) === 'unauth_net') {
+          color = { background: '#f97316', border: '#fed7aa' };
+          shape = 'triangle';
+          size = 20;
+          level = 0;
+        } else if (labels.includes('ADGroup')) {
+          color = { background: '#a855f7', border: '#7e22ce' };
+          shape = 'hexagon';
+        } else if (labels.includes('ADComputer')) {
+          color = { background: '#06b6d4', border: '#0e7490' };
+          shape = 'box';
+        }
+        const obj = {
+          id: n.id,
+          label: n.label,
+          title: `${n.label}${n.high_value ? ' | Tier Zero' : ''}`,
+          shape,
+          size,
+          color,
+          borderWidth: n.high_value ? 3 : 1.5,
+          font: { color: '#f8fafc', size: 12, strokeWidth: 3, strokeColor: '#020617' },
+          _raw: n,
+        };
+        if (isHier) obj.level = level;
+        return obj;
+      });
+
+      const pairTotals = {};
+      const pairSeen = {};
+      payload.edges.forEach(e => {
+        const k = [e.from_id, e.to_id].sort().join('||');
+        pairTotals[k] = (pairTotals[k] || 0) + 1;
+      });
+      const visEdges = payload.edges.map((e, idx) => {
+        const isRisk = e.relation !== 'MEMBER_OF';
+        const k = [e.from_id, e.to_id].sort().join('||');
+        const total = pairTotals[k];
+        let smooth = { enabled: false };
+        if (total > 1) {
+          const i = pairSeen[k] || 0;
+          pairSeen[k] = i + 1;
+          const step = i - (total - 1) / 2;
+          smooth = { enabled: true, type: 'curvedCW', roundness: Number((step * 0.28).toFixed(2)) };
+        }
+        return {
+          id: 're_' + idx,
+          from: e.from_id,
+          to: e.to_id,
+          label: isRisk ? e.relation : '',
+          title: `${e.relation} (weight: ${e.weight ?? 1})`,
+          arrows: 'to',
+          dashes: !isRisk,
+          width: isRisk ? 2.6 : 1.1,
+          smooth,
+          color: { color: isRisk ? '#f87171' : '#475569', highlight: '#fbbf24' },
+          font: { color: isRisk ? '#fecaca' : '#94a3b8', size: 10, strokeWidth: 3, strokeColor: '#020617', background: 'rgba(2,6,23,0.85)', align: 'horizontal' },
+          _raw: e,
+        };
+      });
+
+      if (reportGraphNet) reportGraphNet.destroy();
+      const nds = new vis.DataSet(visNodes);
+      const eds = new vis.DataSet(visEdges);
+      reportGraphNet = new vis.Network(canvas, { nodes: nds, edges: eds }, {
+        layout: isHier
+          ? { hierarchical: { enabled: true, direction: 'LR', sortMethod: 'directed', levelSeparation: 230, nodeSpacing: 100 } }
+          : { hierarchical: false },
+        physics: isHier
+          ? { enabled: false }
+          : { enabled: true, solver: 'barnesHut', stabilization: { enabled: true, iterations: 120, fit: true }, barnesHut: { gravitationalConstant: -2400, centralGravity: 0.45, springLength: 160, avoidOverlap: 0.7 } },
+        interaction: { hover: true, tooltipDelay: 120 },
+      });
+      if (isHier) {
+        setTimeout(() => { if (reportGraphNet) reportGraphNet.fit({ animation: false }); }, 40);
+      } else {
+        reportGraphNet.once('stabilizationIterationsDone', () => {
+          reportGraphNet.setOptions({ physics: false });
+          reportGraphNet.fit({ animation: false });
+        });
+      }
+      reportGraphNet.on('click', (params) => {
+        if (!infoEl) return;
+        if (params.nodes.length) {
+          const r = nds.get(params.nodes[0])?._raw;
+          if (r) infoEl.innerHTML = `<b class="text-white">Узел:</b> ${esc(r.label)} · <b class="text-white">Tier Zero:</b> ${r.high_value ? '<span class="text-rose-400">ДА</span>' : 'Нет'}`;
+        } else if (params.edges.length) {
+          const r = eds.get(params.edges[0])?._raw;
+          if (r) infoEl.innerHTML = `<b class="text-white">Уязвимость / Связь:</b> <span class="text-rose-400">${esc(r.relation)}</span> (вес ${r.weight})`;
+        }
+      });
+    }
+    window.renderReportAttackGraphFromCache = renderReportAttackGraphFromCache;
+
+    async function loadReportAttackGraph(scanId) {
+      if (!scanId) return;
+      try {
+        const res = await fetch(`/api/scans/${encodeURIComponent(scanId)}/graph`);
+        if (res.ok) {
+          lastReportGraphPayload = await res.json();
+          renderReportAttackGraphFromCache();
+        }
+      } catch (_) {}
+    }
 
     function closeLogViewer() {
       const modal = $('logViewerModal');
@@ -1339,6 +1737,12 @@
           window.ensureGraphLoadedForActiveScan();
         }
       }
+      if (currentView !== 'scans') {
+        hideLiveDiscoveryPanel();
+      }
+      if (currentView === 'report' && reportGraphNet) {
+        setTimeout(() => { reportGraphNet.redraw(); reportGraphNet.fit({ animation: false }); }, 80);
+      }
       if (currentView === 'graph' && typeof window.fitGraphCanvas === 'function') {
         setTimeout(() => window.fitGraphCanvas(), 80);
       }
@@ -1395,6 +1799,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const allScans = data.scans || [];
+        cachedScansForLogs = allScans;
         const modeFilter = ($('scansModeFilter') && $('scansModeFilter').value) || 'all';
         const scans = modeFilter === 'all'
           ? allScans
@@ -1420,7 +1825,7 @@
           const rowCls = isSelected ? 'bg-indigo-950/25 hover:bg-indigo-950/35 transition' : 'hover:bg-slate-850/50 transition';
           const scopeText = s.target_scope || s.target_dc || s.target_domain || '—';
           const logBtn = s.log_file
-            ? `<button type="button" onclick="openLogViewer('${esc(s.log_file)}')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-cyan-400 border border-slate-700 font-mono text-[11px]">Лог</button>`
+            ? `<button type="button" onclick="openLogViewer('${esc(s.log_file)}', '${esc(s.id)}')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-cyan-400 border border-slate-700 font-mono text-[11px]">Лог</button>`
             : '';
           const graphBtn = s.graph_file
             ? `<button type="button" onclick="openScan('${esc(s.id)}', 'graph')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-indigo-300 border border-slate-700 text-[11px]">Граф</button>`
@@ -1552,7 +1957,7 @@
       if (timeEl) timeEl.textContent = formatShortTime(data.finished_at || data.started_at);
       if (logLink) {
         if (data.log_file) {
-          logLink.onclick = (e) => { e.preventDefault(); openLogViewer(data.log_file); };
+          logLink.onclick = (e) => { e.preventDefault(); openLogViewer(data.log_file, data.id || ''); };
           logLink.href = `/api/logs/${encodeURIComponent(data.log_file)}`;
           logLink.classList.remove('hidden');
         } else {
@@ -1577,6 +1982,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         applyOpenedScanToReport(data);
+        await loadReportAttackGraph(data.id);
 
         // Если у выбранного скана есть свой снимок графа — загружаем именно его в Neo4j
         if (data.graph_file && data.graph_file !== loadedGraphFile) {
@@ -1620,7 +2026,8 @@
       setResultsVisibility(false);
       switchView('scans');
       setLoading(true);
-      showStatusAlert('running', 'Аудит выполняется', 'Опрос Active Directory Domain Services...');
+      resetLiveDiscoveryUI();
+      showStatusAlert('running', 'Аудит выполняется', 'Этап 1/5: Инициализация разведки...', '', '', 5);
       
       try {
         const options = {
@@ -1655,7 +2062,9 @@
 
         if (status.status === 'running') {
           showStatusAlert('running', 'Аудит выполняется', status.progress || 'Анализ объектов каталога...', '', '', status.progress_pct ?? 15);
+          await pollLiveDiscoveryGraph();
         } else if (status.status === 'done') {
+          await pollLiveDiscoveryGraph();
           clearInterval(pollInterval);
           pollInterval = null;
           setLoading(false);
@@ -1712,7 +2121,9 @@
           const st = await stRes.json();
           if (st.status === 'running') {
             setLoading(true);
-            showStatusAlert('running', 'Аудит выполняется', st.progress || 'Опрос Active Directory Domain Services...');
+            resetLiveDiscoveryUI();
+            showStatusAlert('running', 'Аудит выполняется', st.progress || 'Опрос Active Directory Domain Services...', '', '', st.progress_pct ?? 15);
+            await pollLiveDiscoveryGraph();
             pollInterval = setInterval(pollScanStatus, 1000);
           }
         }
@@ -2117,7 +2528,6 @@
 </section>
 </div>
 
-  <script src="/static/vis-network.min.js"></script>
   <script src="/static/graph_interactive.js"></script>
 <script>
 (function () {

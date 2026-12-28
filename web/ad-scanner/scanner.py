@@ -72,6 +72,7 @@ class ScanResult:
     findings: List[Finding] = field(default_factory=list)
     graph_file: Optional[str] = None
     graph_payload: Optional[Dict[str, Any]] = None
+    _on_finding: Optional[Callable[[Finding], None]] = field(default=None, repr=False)
 
     def add_finding(self, f: Finding):
         self.findings.append(f)
@@ -86,6 +87,11 @@ class ScanResult:
         elif f.status == "safe":
             self.safe += 1
         self.total = len(self.findings)
+        if self._on_finding:
+            try:
+                self._on_finding(f)
+            except Exception:
+                pass
 
     def as_dict(self):
         return {
@@ -855,6 +861,7 @@ def _run_authenticated_scan(
 def run_scanner(
     target: Optional[TargetConfig] = None,
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    event_cb: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> ScanResult:
     """
     Основная точка входа сканера.
@@ -869,6 +876,20 @@ def run_scanner(
             except Exception:
                 pass
 
+    def _emit_host(host_dict: Dict[str, Any]):
+        if event_cb:
+            try:
+                event_cb("host", dict(host_dict))
+            except Exception:
+                pass
+
+    def _emit_finding(f: Finding):
+        if event_cb:
+            try:
+                event_cb("finding", asdict(f))
+            except Exception:
+                pass
+
     cfg = target or CURRENT_TARGET
     active_scope = cfg.target_scope or cfg.dc_ip
 
@@ -877,6 +898,7 @@ def run_scanner(
         target_domain=cfg.domain,
         target_scope=active_scope,
         scan_mode=cfg.scan_mode or "authenticated",
+        _on_finding=_emit_finding if event_cb else None,
     )
 
     _step(10, f"Этап 1/5: Разведка контроллера домена и хостов в '{active_scope}'...")
@@ -884,7 +906,7 @@ def run_scanner(
     # 1. Если DC или Search Base еще не определены — выполняем автоматическую разведку
     if not cfg.dc_ip or not cfg.search_base or not cfg.domain:
         log.info("Параметры AD не заданы вручную, запускается Auto-Discovery для '%s'...", active_scope)
-        disc_info = auto_discover_target(active_scope, use_mock=cfg.use_mock)
+        disc_info = auto_discover_target(active_scope, use_mock=cfg.use_mock, on_host_found=_emit_host)
         if disc_info.get("status") == "ok":
             if not cfg.dc_ip:
                 cfg.dc_ip = disc_info.get("dc_ip", "")
@@ -903,14 +925,18 @@ def run_scanner(
         # В режиме Blackbox всегда собираем список хостов и открытых портов в целевой области
         log.info("Blackbox: запуск обнаружения хостов и портов для '%s'...", active_scope)
         try:
-            disc_info = auto_discover_target(active_scope, use_mock=cfg.use_mock)
+            disc_info = auto_discover_target(active_scope, use_mock=cfg.use_mock, on_host_found=_emit_host)
             hosts = list(disc_info.get("discovered_hosts") or [])
             if not hosts and disc_info.get("dc_ip"):
-                hosts.append({
+                dc_fallback = {
                     "ip": disc_info["dc_ip"],
                     "hostname": disc_info.get("dc_hostname") or disc_info.get("dns_hostname") or disc_info["dc_ip"],
+                    "is_dc": True,
                     "open_ports": disc_info.get("open_ports") or [],
-                })
+                    "services": disc_info.get("services") or [],
+                }
+                hosts.append(dc_fallback)
+                _emit_host(dc_fallback)
             result.discovered_hosts = hosts
         except Exception as exc:
             log.warning("Blackbox discovery завершился с предупреждением: %s", exc)
