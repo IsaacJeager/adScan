@@ -157,35 +157,38 @@
       </div>
     </div>
 
-    <!-- Интерактивный Live Discovery Graph рядом с Progress Bar (объекты, IP, машины, порты, сервисы в реальном времени) -->
-    <section id="liveDiscoveryPanel" class="hidden bg-slate-900/70 border border-cyan-900/60 rounded-xl overflow-hidden shadow-lg">
-      <div class="px-4 py-2.5 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between gap-3 flex-wrap">
+    <!-- BBOT-style Live Discovery Graph рядом с Progress Bar (неоновые узлы расцветают от родителя в реальном времени) -->
+    <section id="liveDiscoveryPanel" class="hidden border border-indigo-900/60 rounded-xl overflow-hidden shadow-2xl" style="background:radial-gradient(circle at 35% 35%, #0c1428 0%, #03060f 100%);">
+      <div class="px-4 py-2.5 border-b border-slate-800/90 bg-slate-950/80 flex items-center justify-between gap-3 flex-wrap">
         <div class="flex items-center gap-2.5 flex-wrap">
-          <span id="livePulseDot" class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
-          <span class="text-xs font-semibold text-white">Живая карта обнаружения (Live Discovery Graph)</span>
+          <span id="livePulseDot" class="w-2.5 h-2.5 rounded-full bg-fuchsia-400 animate-pulse" style="box-shadow:0 0 10px #e879f9;"></span>
+          <span class="text-xs font-semibold text-white tracking-wide">Live Discovery Graph <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-fuchsia-950/70 text-fuchsia-300 border border-fuchsia-800/60 ml-1">BBOT-style</span></span>
           <span id="liveStatsBadges" class="text-[11px] font-mono text-cyan-300">Хосты: 0 · Порты: 0 · Объекты: 0</span>
         </div>
         <div class="flex items-center gap-2 flex-wrap text-[11px]">
-          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-orange-400"></span>Сеть</span>
-          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-rose-500"></span>DC</span>
-          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-cyan-400"></span>Машина</span>
-          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-sky-500"></span>Порт/Сервис</span>
-          <span class="hidden md:inline-flex items-center gap-1 text-slate-400"><span class="w-2 h-2 rounded-full bg-amber-400"></span>Находка</span>
-          <button type="button" onclick="fitLiveDiscoveryGraph()" class="px-2 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">Масштаб</button>
-          <button type="button" onclick="hideLiveDiscoveryPanel()" class="px-2 py-0.5 rounded bg-slate-850 hover:bg-slate-800 text-slate-400 border border-slate-700">Скрыть</button>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-purple-500" style="box-shadow:0 0 6px #a855f7;"></span>SCOPE</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-rose-500" style="box-shadow:0 0 6px #f43f5e;"></span>DC</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400" style="box-shadow:0 0 6px #22d3ee;"></span>HOST</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-blue-500" style="box-shadow:0 0 6px #3b82f6;"></span>DNS</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-sky-400" style="box-shadow:0 0 6px #38bdf8;"></span>PORT</span>
+          <span class="hidden md:inline-flex items-center gap-1 text-slate-300"><span class="w-2.5 h-2.5 rounded-full bg-amber-400" style="box-shadow:0 0 6px #fbbf24;"></span>FINDING</span>
+          <button type="button" id="livePhysicsToggleBtn" onclick="toggleLivePhysics()" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">Пауза физики</button>
+          <button type="button" onclick="fitLiveDiscoveryGraph()" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 font-mono">Масштаб</button>
+          <a href="http://127.0.0.1:7474" target="_blank" class="px-2 py-0.5 rounded bg-indigo-950/70 hover:bg-indigo-900/70 text-indigo-300 border border-indigo-800 font-mono">Neo4j</a>
+          <button type="button" onclick="hideLiveDiscoveryPanel()" class="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-700">Скрыть</button>
         </div>
       </div>
       <div class="grid grid-cols-1 lg:grid-cols-3">
-        <div class="lg:col-span-2 border-b lg:border-b-0 lg:border-r border-slate-800 bg-slate-950 relative">
-          <div id="live-discovery-canvas" style="width:100%;height:340px;background:#020617;"></div>
-          <div id="live-discovery-info" class="px-3 py-1.5 border-t border-slate-800/80 text-[11px] font-mono text-slate-400 bg-slate-900/80">
-            Узлы и открытые порты появляются автоматически по мере сканирования. Кликните на узел для деталей.
+        <div class="lg:col-span-2 border-b lg:border-b-0 lg:border-r border-slate-800/80 relative">
+          <div id="live-discovery-canvas" style="width:100%;height:390px;background:radial-gradient(circle at 50% 50%, #0b132b 0%, #030712 72%, #01030a 100%);"></div>
+          <div id="live-discovery-info" class="px-3 py-1.5 border-t border-slate-800/80 text-[11px] font-mono text-slate-400 bg-slate-950/90">
+            Узлы, IP-адреса, открытые порты и сервисы появляются динамически по мере обнаружения. Кликните на сферу для деталей.
           </div>
         </div>
-        <div class="flex flex-col bg-slate-950/60" style="max-height:372px;">
+        <div class="flex flex-col bg-slate-950/75" style="max-height:422px;">
           <div class="px-3 py-2 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-            <span>Лента обнаружений</span>
-            <span id="liveFeedCount" class="font-mono text-slate-500">0</span>
+            <span>Поток событий (Events)</span>
+            <span id="liveFeedCount" class="font-mono text-cyan-400">0</span>
           </div>
           <div id="liveDiscoveryFeed" class="flex-1 overflow-y-auto p-2 space-y-1 text-[11px] font-mono"></div>
         </div>
@@ -380,19 +383,32 @@
 
     <!-- Граф атаки конкретного скана прямо внутри «Отчёта скана» -->
     <section id="reportAttackGraphCard" class="bg-slate-900/60 border border-slate-800 rounded-lg overflow-hidden">
-      <div class="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between gap-2 flex-wrap">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span class="text-xs font-semibold text-white">Граф атаки этого скана (связи с уязвимостями)</span>
-          <span id="reportGraphMeta" class="text-[11px] font-mono text-slate-400"></span>
+      <div class="px-3.5 py-2.5 border-b border-slate-800 bg-slate-950/70 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-semibold text-white">Граф атаки этого скана (связи с уязвимостями)</span>
+            <span id="reportGraphMeta" class="text-[11px] font-mono text-slate-400"></span>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <select id="reportGraphLayout" onchange="renderReportAttackGraphFromCache()"
+              class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 font-mono">
+              <option value="hierarchical">Слева → Направо</option>
+              <option value="force">Свободная</option>
+            </select>
+            <button type="button" onclick="fitReportAttackGraph()" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-mono">Масштаб</button>
+            <button type="button" onclick="switchView('graph')" class="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 text-[11px] font-medium">Полная аналитика &rarr;</button>
+          </div>
         </div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <select id="reportGraphLayout" onchange="renderReportAttackGraphFromCache()"
-            class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-200 font-mono">
-            <option value="hierarchical">Слева → Направо</option>
-            <option value="force">Свободная</option>
-          </select>
-          <button type="button" onclick="fitReportAttackGraph()" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] font-mono">Масштаб</button>
-          <button type="button" onclick="switchView('graph')" class="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 text-[11px] font-medium">Полная аналитика &rarr;</button>
+        <!-- Панель действий и экспортов графа прямо в «Отчёте скана» -->
+        <div class="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-800/70">
+          <button type="button" id="reportIngestBtn" onclick="ingestActiveScanToNeo4j()" class="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-medium transition">Загрузить в Neo4j</button>
+          <button type="button" onclick="refreshActiveScanReportAndGraph()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] transition">Обновить</button>
+          <a id="report-html-pdf-link" href="/api/graph/report" target="_blank" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium transition">HTML / PDF отчёт</a>
+          <a href="/api/graph/diagram.svg" target="_blank" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium transition">Схема AD (SVG)</a>
+          <a href="/api/graph/diagram.drawio" download="adscan_topology.drawio" class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-medium transition">Скачать .drawio</a>
+          <a href="/api/graph/mitre-layer.json" download="adscan_mitre_layer.json" class="px-2.5 py-1 rounded bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-medium transition">MITRE Navigator (.json)</a>
+          <a href="/api/graph/remediation-playbook.ps1" download="adscan_remediation_playbook.ps1" class="px-2.5 py-1 rounded bg-teal-700 hover:bg-teal-600 text-white text-[11px] font-medium transition">Playbook (.ps1)</a>
+          <span id="reportGraphActionStatus" class="text-[11px] font-mono text-cyan-300 ml-1"></span>
         </div>
       </div>
       <div id="report-attack-graph-canvas" style="width:100%;height:330px;background:#020617;"></div>
@@ -473,38 +489,6 @@
         </table>
       </div>
     </section>
-
-      <!-- Внешние веб-находки (Импорт JSONL -> data/latest_web_findings.json) -->
-      <div id="web-findings-section" class="bg-slate-900/60 border border-slate-800 rounded-lg p-3.5">
-        <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
-          <div>
-            <h3 class="text-xs font-semibold text-white uppercase tracking-wider">Внешние веб-находки (External JSONL Import · latest_web_findings.json)</h3>
-            <div id="web-findings-meta" class="text-[11px] text-slate-400 mt-0.5">Импортированные записи внешнего веб-сканера.</div>
-          </div>
-          <div class="flex items-center gap-2">
-            <label class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white cursor-pointer text-xs font-medium inline-flex items-center transition">
-              Импорт JSONL
-              <input type="file" id="web-findings-import-input" accept=".jsonl,.json,.ndjson,.txt" class="hidden">
-            </label>
-            <button type="button" id="web-findings-clear-btn" style="display:none;" class="px-2.5 py-1 rounded border border-slate-700 bg-slate-850 hover:bg-slate-800 text-slate-300 text-xs transition">Очистить</button>
-          </div>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-left text-xs">
-            <thead>
-              <tr class="border-b border-slate-800 text-slate-400 text-[11px] uppercase">
-                <th class="py-1.5 px-2">Уровень</th>
-                <th class="py-1.5 px-2">Template / CVE</th>
-                <th class="py-1.5 px-2">Хост / URL</th>
-                <th class="py-1.5 px-2">Название и описание</th>
-                <th class="py-1.5 px-2">Статус проверки</th>
-                <th class="py-1.5 px-2">Рекомендация</th>
-              </tr>
-            </thead>
-            <tbody id="web-findings-body"></tbody>
-          </table>
-        </div>
-      </div>
       </div>
     </div>
   </main>
@@ -1103,11 +1087,12 @@
     }
     window.openLogViewer = openLogViewer;
 
-    // --- Live Discovery Graph (рядом с прогресс-баром во время сканирования) ---
+    // --- BBOT-style Live Discovery Graph (рядом с прогресс-баром во время сканирования) ---
     let liveNet = null;
     let liveNodesDS = null;
     let liveEdgesDS = null;
     let liveNodeIdsSeen = new Set();
+    let livePhysicsEnabled = true;
 
     function hideLiveDiscoveryPanel() {
       const p = $('liveDiscoveryPanel');
@@ -1116,15 +1101,23 @@
     window.hideLiveDiscoveryPanel = hideLiveDiscoveryPanel;
 
     function fitLiveDiscoveryGraph() {
-      if (liveNet) liveNet.fit({ animation: { duration: 300 } });
+      if (liveNet) liveNet.fit({ animation: { duration: 350 } });
     }
     window.fitLiveDiscoveryGraph = fitLiveDiscoveryGraph;
+
+    function toggleLivePhysics() {
+      livePhysicsEnabled = !livePhysicsEnabled;
+      if (liveNet) liveNet.setOptions({ physics: { enabled: livePhysicsEnabled } });
+      const btn = $('livePhysicsToggleBtn');
+      if (btn) btn.textContent = livePhysicsEnabled ? 'Пауза физики' : 'Включить физику';
+    }
+    window.toggleLivePhysics = toggleLivePhysics;
 
     function focusLiveNode(nodeId) {
       if (!liveNet || !nodeId) return;
       try {
         liveNet.selectNodes([nodeId]);
-        liveNet.focus(nodeId, { scale: 1.2, animation: { duration: 350 } });
+        liveNet.focus(nodeId, { scale: 1.25, animation: { duration: 350 } });
       } catch (_) {}
     }
     window.focusLiveNode = focusLiveNode;
@@ -1133,7 +1126,12 @@
       const panel = $('liveDiscoveryPanel');
       if (panel) panel.classList.remove('hidden');
       const dot = $('livePulseDot');
-      if (dot) dot.className = 'w-2 h-2 rounded-full bg-cyan-400 animate-pulse';
+      if (dot) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-fuchsia-400 animate-pulse';
+        dot.style.boxShadow = '0 0 10px #e879f9';
+      }
+      livePhysicsEnabled = true;
+      if ($('livePhysicsToggleBtn')) $('livePhysicsToggleBtn').textContent = 'Пауза физики';
       liveNodeIdsSeen = new Set();
       if (liveNet) { liveNet.destroy(); liveNet = null; }
       liveNodesDS = null;
@@ -1144,63 +1142,59 @@
 
     function styleLiveNode(n) {
       const k = n.kind || 'Host';
-      let color = { background: '#06b6d4', border: '#67e8f9' };
-      let shape = 'box';
-      let size = 16;
+      // Неоновая палитра BBOT: круглые светящиеся сферы с ореолом
+      let bg = '#06b6d4', border = '#67e8f9', glow = 'rgba(34,211,238,0.65)', size = 18;
       if (k === 'Scope') {
-        color = { background: '#f97316', border: '#fed7aa' };
-        shape = 'triangle';
-        size = 20;
+        bg = '#9333ea'; border = '#e879f9'; glow = 'rgba(192,132,252,0.85)'; size = 26;
       } else if (k === 'DC') {
-        color = { background: '#dc2626', border: '#fbbf24' };
-        shape = 'diamond';
-        size = 22;
+        bg = '#e11d48'; border = '#fda4af'; glow = 'rgba(244,63,94,0.85)'; size = 24;
       } else if (k === 'Domain') {
-        color = { background: '#9333ea', border: '#d8b4fe' };
-        shape = 'hexagon';
-        size = 18;
+        bg = '#2563eb'; border = '#93c5fd'; glow = 'rgba(59,130,246,0.75)'; size = 20;
       } else if (k === 'Service') {
-        color = { background: '#0284c7', border: '#7dd3fc' };
-        shape = 'box';
-        size = 12;
+        bg = '#0284c7'; border = '#7dd3fc'; glow = 'rgba(56,189,248,0.60)'; size = 11;
       } else if (k === 'FindingVuln') {
         const sev = String(n.severity || '').toLowerCase();
-        color = (sev === 'critical' || sev === 'high')
-          ? { background: '#991b1b', border: '#f87171' }
-          : (sev === 'medium' ? { background: '#92400e', border: '#fbbf24' } : { background: '#075985', border: '#38bdf8' });
-        shape = 'dot';
-        size = 13;
+        if (sev === 'critical' || sev === 'high') {
+          bg = '#dc2626'; border = '#fca5a5'; glow = 'rgba(239,68,68,0.85)'; size = 15;
+        } else if (sev === 'medium') {
+          bg = '#d97706'; border = '#fde68a'; glow = 'rgba(251,191,36,0.80)'; size = 14;
+        } else {
+          bg = '#0ea5e9'; border = '#bae6fd'; glow = 'rgba(14,165,233,0.65)'; size = 12;
+        }
       } else if (k === 'FindingSafe') {
-        color = { background: '#166534', border: '#4ade80' };
-        shape = 'dot';
-        size = 10;
+        bg = '#059669'; border = '#6ee7b7'; glow = 'rgba(16,185,129,0.55)'; size = 9;
       }
       return {
         id: n.id,
         label: n.label,
         title: n.title || n.label,
-        shape,
+        shape: 'dot',
         size,
-        color,
-        borderWidth: (k === 'DC' || k === 'Scope') ? 2.5 : 1.5,
-        font: { color: '#f8fafc', size: k === 'Service' ? 10 : 12, strokeWidth: 3, strokeColor: '#020617' },
+        color: { background: bg, border, highlight: { background: border, border: '#ffffff' }, hover: { background: border, border: '#ffffff' } },
+        borderWidth: (k === 'Scope' || k === 'DC') ? 3 : 2,
+        shadow: { enabled: true, color: glow, size: (k === 'Scope' || k === 'DC') ? 22 : 14, x: 0, y: 0 },
+        font: { color: '#e2e8f0', size: (k === 'Service' || k === 'FindingSafe') ? 10 : 12, face: 'JetBrains Mono, monospace', strokeWidth: 3, strokeColor: '#020617' },
         _raw: n,
       };
     }
 
     function styleLiveEdge(e) {
       const k = e.kind || 'discovery';
-      const col = k === 'vuln' ? '#f87171' : (k === 'safe' ? '#4ade80' : (k === 'port' ? '#38bdf8' : '#64748b'));
+      const col = k === 'vuln' ? 'rgba(248,113,113,0.85)'
+        : (k === 'safe' ? 'rgba(52,211,153,0.45)'
+        : (k === 'port' ? 'rgba(56,189,248,0.55)'
+        : (k === 'domain' ? 'rgba(147,197,253,0.65)' : 'rgba(192,132,252,0.7)')));
       return {
         id: e.id,
         from: e.from,
         to: e.to,
-        label: e.label || '',
-        arrows: 'to',
-        dashes: k === 'domain' || k === 'safe',
-        width: k === 'vuln' ? 2.2 : 1.3,
-        color: { color: col, highlight: '#fbbf24' },
-        font: { color: col, size: 9, strokeWidth: 2, strokeColor: '#020617', align: 'horizontal' },
+        label: k === 'vuln' ? (e.label || '') : '',
+        arrows: { to: { enabled: true, scaleFactor: 0.45 } },
+        dashes: k === 'safe',
+        width: k === 'vuln' ? 2.0 : (k === 'discovery' ? 1.8 : 1.1),
+        smooth: { enabled: true, type: 'continuous', roundness: 0.25 },
+        color: { color: col, highlight: '#ffffff', hover: '#ffffff' },
+        font: { color: '#fca5a5', size: 9, strokeWidth: 2, strokeColor: '#020617', align: 'horizontal' },
       };
     }
 
@@ -1223,8 +1217,12 @@
           $('liveStatsBadges').textContent = `Хосты: ${st.hosts || 0} · Порты: ${st.ports || 0} · Уязв.: ${st.vulnerable || 0} · Безоп.: ${st.safe || 0}`;
         }
         if (g.status !== 'running' && $('livePulseDot')) {
-          $('livePulseDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+          $('livePulseDot').className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+          $('livePulseDot').style.boxShadow = '0 0 10px #34d399';
         }
+
+        const parentOf = {};
+        edges.forEach(e => { if (!parentOf[e.to]) parentOf[e.to] = e.from; });
 
         const styledNodes = nodes.map(styleLiveNode);
         const styledEdges = edges.map(styleLiveEdge);
@@ -1235,32 +1233,57 @@
           liveNet = new vis.Network(canvas, { nodes: liveNodesDS, edges: liveEdgesDS }, {
             physics: {
               enabled: true,
-              solver: 'barnesHut',
-              barnesHut: { gravitationalConstant: -2400, centralGravity: 0.35, springLength: 120, springConstant: 0.05, damping: 0.35, avoidOverlap: 0.6 },
+              solver: 'forceAtlas2Based',
+              forceAtlas2Based: {
+                gravitationalConstant: -55,
+                centralGravity: 0.012,
+                springLength: 95,
+                springConstant: 0.09,
+                damping: 0.45,
+                avoidOverlap: 0.75,
+              },
+              maxVelocity: 38,
+              minVelocity: 0.4,
+              timestep: 0.45,
             },
-            interaction: { hover: true, tooltipDelay: 120 },
+            interaction: { hover: true, tooltipDelay: 100, zoomView: true },
           });
           liveNet.on('click', (params) => {
             const infoEl = $('live-discovery-info');
             if (!infoEl) return;
             if (params.nodes.length) {
               const raw = liveNodesDS.get(params.nodes[0])?._raw;
-              if (raw) infoEl.innerHTML = `<b class="text-white">${esc(raw.kind)}:</b> ${esc(raw.title || raw.label)}`;
+              if (raw) infoEl.innerHTML = `<span class="text-fuchsia-300 font-semibold">[${esc(raw.kind)}]</span> ${esc(raw.title || raw.label)}`;
             }
           });
           styledNodes.forEach(n => liveNodeIdsSeen.add(n.id));
         } else {
+          // Спавним новые узлы рядом с родителем (эффект расходящихся кластеров BBOT)
+          const existingPos = liveNet.getPositions();
+          const newUpdates = [];
           let addedNew = false;
           styledNodes.forEach(n => {
             if (!liveNodeIdsSeen.has(n.id)) {
               liveNodeIdsSeen.add(n.id);
               addedNew = true;
+              const pid = parentOf[n.id];
+              const ppos = pid && existingPos[pid];
+              if (ppos) {
+                const angle = Math.random() * Math.PI * 2;
+                n.x = ppos.x + Math.cos(angle) * 28;
+                n.y = ppos.y + Math.sin(angle) * 28;
+              }
+              newUpdates.push(n);
+            } else {
+              // Обновляем метаданные без сброса координат
+              const { x, y, ...rest } = n;
+              newUpdates.push(rest);
             }
           });
-          liveNodesDS.update(styledNodes);
+          liveNodesDS.update(newUpdates);
           liveEdgesDS.update(styledEdges);
           if (addedNew) {
-            setTimeout(() => { if (liveNet) liveNet.fit({ animation: { duration: 300 } }); }, 250);
+            setTimeout(() => { if (liveNet) liveNet.fit({ animation: { duration: 350, easingFunction: 'easeInOutQuad' } }); }, 320);
           }
         }
 
@@ -1271,15 +1294,55 @@
           feedEl.innerHTML = feed.map(item => {
             const col = item.kind === 'DC' ? 'text-rose-300 border-rose-900/50'
               : item.kind === 'Host' ? 'text-cyan-300 border-cyan-900/50'
+              : item.kind === 'Domain' ? 'text-blue-300 border-blue-900/50'
               : item.kind === 'Service' ? 'text-sky-300 border-sky-900/50'
               : item.kind === 'FindingVuln' ? 'text-amber-300 border-amber-900/50'
               : item.kind === 'FindingSafe' ? 'text-emerald-300 border-emerald-900/50'
-              : 'text-slate-300 border-slate-800';
+              : 'text-fuchsia-300 border-fuchsia-900/50';
             return `<button type="button" onclick="focusLiveNode('${esc(item.node_id)}')" class="w-full text-left px-2 py-1 rounded bg-slate-900/80 hover:bg-slate-800 border ${col} transition block"><span class="text-slate-500 mr-1.5">${esc(item.ts)}</span>${esc(item.text)}</button>`;
           }).join('');
         }
       } catch (_) {}
     }
+
+    async function ingestActiveScanToNeo4j() {
+      const stEl = $('reportGraphActionStatus');
+      const gf = (window.activeScanData && window.activeScanData.graph_file) || (lastReportGraphPayload && lastReportGraphPayload.graph_file) || '';
+      if (!gf) {
+        if (stEl) stEl.textContent = 'Нет графового файла для этого скана';
+        return;
+      }
+      if (stEl) stEl.textContent = `Загрузка ${gf} в Neo4j...`;
+      try {
+        const res = await fetch('/api/graph/ingest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: gf, clear_existing: true }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || 'Ошибка Neo4j');
+        loadedGraphFile = gf;
+        if (stEl) stEl.textContent = `В Neo4j: ${d.nodes_loaded} узл., ${d.edges_loaded} связей`;
+        if (typeof window.refreshGraphAnalytics === 'function') {
+          await window.refreshGraphAnalytics(window.activeScanId, gf);
+        }
+      } catch (e) {
+        if (stEl) stEl.textContent = 'Ошибка: ' + e.message;
+      }
+    }
+    window.ingestActiveScanToNeo4j = ingestActiveScanToNeo4j;
+
+    async function refreshActiveScanReportAndGraph() {
+      if (!window.activeScanId) return;
+      const stEl = $('reportGraphActionStatus');
+      if (stEl) stEl.textContent = 'Обновление...';
+      await loadReportAttackGraph(window.activeScanId);
+      if (typeof window.refreshGraphAnalytics === 'function') {
+        await window.refreshGraphAnalytics(window.activeScanId, (window.activeScanData && window.activeScanData.graph_file) || '');
+      }
+      if (stEl) stEl.textContent = 'Обновлено';
+    }
+    window.refreshActiveScanReportAndGraph = refreshActiveScanReportAndGraph;
 
     // --- Встроенный граф атаки конкретного скана на вкладке «Отчёт скана» ---
     let reportGraphNet = null;
@@ -1946,6 +2009,7 @@
       const timeEl = $('reportScanTime');
       const logLink = $('reportLogLink');
       const htmlRepLink = $('graph-report-link');
+      const reportHtmlPdfLink = $('report-html-pdf-link');
 
       if (titleEl) titleEl.textContent = `${scope} (#${String(data.id || '').slice(0, 8)})`;
       if (badgeEl) {
@@ -1964,9 +2028,10 @@
           logLink.classList.add('hidden');
         }
       }
-      if (htmlRepLink) {
-        htmlRepLink.href = data.id ? `/api/graph/report?scan_id=${encodeURIComponent(data.id)}` : '/api/graph/report';
-      }
+      const reportUrl = data.id ? `/api/graph/report?scan_id=${encodeURIComponent(data.id)}` : '/api/graph/report';
+      if (htmlRepLink) htmlRepLink.href = reportUrl;
+      if (reportHtmlPdfLink) reportHtmlPdfLink.href = reportUrl;
+      if ($('reportGraphActionStatus')) $('reportGraphActionStatus').textContent = '';
 
       if ($('exportBtn')) $('exportBtn').href = data.id ? `/api/export/csv?scan_id=${encodeURIComponent(data.id)}` : '/api/export/csv';
       if ($('exportJsonBtn')) $('exportJsonBtn').href = data.id ? `/api/export/json?scan_id=${encodeURIComponent(data.id)}` : '/api/export/json';
@@ -2156,7 +2221,6 @@
       <a href="/api/graph/diagram.drawio" download="adscan_topology.drawio" style="padding:6px 12px;border-radius:6px;background:#d97706;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Скачать .drawio</a>
       <a href="/api/graph/mitre-layer.json" download="adscan_mitre_layer.json" style="padding:6px 12px;border-radius:6px;background:#7c3aed;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">MITRE Navigator (.json)</a>
       <a href="/api/graph/remediation-playbook.ps1" download="adscan_remediation_playbook.ps1" style="padding:6px 12px;border-radius:6px;background:#0f766e;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Playbook (.ps1)</a>
-      <label style="padding:6px 12px;border-radius:6px;background:#b45309;color:#fff;cursor:pointer;font-size:13px;font-weight:600;display:inline-flex;align-items:center;">Импорт BloodHound<input type="file" id="bh-import-input" accept=".json,.zip" style="display:none;"></label>
     </div>
   </div>
 
@@ -2610,11 +2674,6 @@
         const rpRes = await fetch("/api/graph/remediation-plan?max_hops=6&max_steps=10");
         if (rpRes.ok) remPlan = await rpRes.json();
       } catch (_) {}
-      let webFnd = null;
-      try {
-        const wfRes = await fetch("/api/graph/web-findings");
-        if (wfRes.ok) webFnd = await wfRes.json();
-      } catch (_) {}
       graphDataLoaded = true;
       lastTopology = t;
       renderGraphTopology(t);
@@ -2698,7 +2757,6 @@
         }
       }
       renderRemediationPlan(remPlan);
-      renderWebFindings(webFnd);
 
       const cmpBadge = document.getElementById("compliance-badge");
       const cmpBody = document.getElementById("compliance-body");
@@ -2913,92 +2971,6 @@
         cutBox.innerHTML = "";
       }
     }
-  }
-
-  function renderWebFindings(wf) {
-    const metaEl = document.getElementById("web-findings-meta");
-    const tbody = document.getElementById("web-findings-body");
-    const clearBtn = document.getElementById("web-findings-clear-btn");
-    if (!tbody) return;
-
-    const rows = (wf && Array.isArray(wf.findings)) ? wf.findings : [];
-    if (clearBtn) clearBtn.style.display = (wf && wf.available) ? "inline-block" : "none";
-
-    if (!wf || !wf.available || rows.length === 0) {
-      if (metaEl) {
-        metaEl.textContent = "Файл data/latest_web_findings.json отсутствует или пуст. Загрузите готовый JSONL-отчёт кнопкой «Импорт JSONL» (внешние утилиты из приложения не запускаются).";
-      }
-      tbody.innerHTML = `<tr><td colspan="6" style="padding:8px;color:#94a3b8;">Импортированных внешних веб-находок нет.</td></tr>`;
-      return;
-    }
-
-    if (metaEl) {
-      metaEl.innerHTML = `Источник: <b style="color:#e2e8f0;">${escHtml(wf.source || "external-jsonl")}</b> · Записей: <b>${wf.count ?? rows.length}</b>${wf.skipped_lines ? ` (пропущено строк: ${wf.skipped_lines})` : ""}${wf.imported_at ? ` · Импорт: ${escHtml(wf.imported_at)}` : ""} · <span style="color:#fbbf24;">Статус: unverified (не приравнено к прямой компрометации)</span>`;
-    }
-
-    const sevPalette = {
-      critical: { bg: "#450a0a", border: "#dc2626", color: "#fca5a5" },
-      high: { bg: "#431407", border: "#ea580c", color: "#fdba74" },
-      medium: { bg: "#451a03", border: "#d97706", color: "#fde68a" },
-      low: { bg: "#082f49", border: "#0284c7", color: "#7dd3fc" },
-      info: { bg: "#1e293b", border: "#475569", color: "#cbd5e1" },
-    };
-    tbody.innerHTML = rows.map(item => {
-      const sev = String(item.severity || "info").toLowerCase();
-      const pal = sevPalette[sev] || sevPalette.info;
-      const cves = Array.isArray(item.cve_ids) && item.cve_ids.length ? item.cve_ids.join(", ") : "";
-      return `
-        <tr style="border-bottom:1px solid #1e293b;vertical-align:top;">
-          <td style="padding:6px;"><span style="padding:1px 6px;border-radius:4px;border:1px solid ${pal.border};background:${pal.bg};color:${pal.color};font-family:monospace;font-size:10px;font-weight:700;">${escHtml(sev.toUpperCase())}</span></td>
-          <td style="padding:6px;font-family:monospace;">
-            <div style="color:#f8fafc;font-weight:600;">${escHtml(item.template_id || "—")}</div>
-            ${cves ? `<div style="color:#f87171;font-size:11px;">${escHtml(cves)}</div>` : ""}
-          </td>
-          <td style="padding:6px;font-family:monospace;color:#38bdf8;">
-            <div>${escHtml(item.host_ip || "—")}</div>
-            ${item.matched_at && item.matched_at !== item.host_ip ? `<div style="font-size:10px;color:#94a3b8;word-break:break-all;">${escHtml(item.matched_at)}</div>` : ""}
-          </td>
-          <td style="padding:6px;color:#e2e8f0;">
-            <div style="font-weight:600;">${escHtml(item.title || "")}</div>
-            ${item.description ? `<div style="font-size:11px;color:#94a3b8;margin-top:2px;">${escHtml(item.description)}</div>` : ""}
-          </td>
-          <td style="padding:6px;font-family:monospace;font-size:11px;color:#fbbf24;">${escHtml(item.verification_status || "external-import (unverified)")}</td>
-          <td style="padding:6px;font-size:11px;color:#cbd5e1;">${escHtml(item.remediation || "")}</td>
-        </tr>`;
-    }).join("");
-  }
-
-  const webImportInput = document.getElementById("web-findings-import-input");
-  if (webImportInput) {
-    webImportInput.addEventListener("change", async () => {
-      const file = webImportInput.files && webImportInput.files[0];
-      if (!file) return;
-      const metaEl = document.getElementById("web-findings-meta");
-      if (metaEl) metaEl.textContent = `Импорт ${file.name}...`;
-      try {
-        const res = await fetch(`/api/graph/import-web-findings?source=${encodeURIComponent(file.name)}`, {
-          method: "POST",
-          body: file,
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Ошибка импорта JSONL");
-        renderWebFindings({ available: true, ...data });
-      } catch (err) {
-        if (metaEl) metaEl.textContent = `Ошибка импорта JSONL: ${err.message}`;
-      } finally {
-        webImportInput.value = "";
-      }
-    });
-  }
-
-  const webClearBtn = document.getElementById("web-findings-clear-btn");
-  if (webClearBtn) {
-    webClearBtn.addEventListener("click", async () => {
-      try {
-        await fetch("/api/graph/web-findings", { method: "DELETE" });
-        renderWebFindings({ available: false, findings: [] });
-      } catch (_) {}
-    });
   }
 
   window.refreshGraphAnalytics = async (scanId = null, graphFile = "") => {
@@ -3338,33 +3310,6 @@
       runWhatIf({ remove_node: nodeBtn.dataset.node });
     }
   });
-
-  const bhInput = document.getElementById("bh-import-input");
-  if (bhInput) {
-    bhInput.addEventListener("change", async () => {
-      const file = bhInput.files && bhInput.files[0];
-      if (!file) return;
-      const statusEl = document.getElementById("graph-status-text");
-      if (statusEl) statusEl.textContent = `Импорт BloodHound (${file.name})...`;
-      try {
-        const res = await fetch(`/api/graph/import-bloodhound?filename=${encodeURIComponent(file.name)}`, {
-          method: "POST",
-          body: file,
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Ошибка импорта");
-        if (statusEl) statusEl.textContent = `Импортировано: ${data.nodes_imported} узлов, ${data.edges_imported} связей (${data.snapshot})`;
-        await loadSnapshots();
-        const sel = document.getElementById("graph-snapshot-select");
-        if (sel) sel.value = data.snapshot;
-        await loadAllGraphData();
-      } catch (err) {
-        if (statusEl) statusEl.textContent = `Ошибка импорта BloodHound: ${err.message}`;
-      } finally {
-        bhInput.value = "";
-      }
-    });
-  }
 
   const evInput = document.getElementById("evidence-target-input");
   const evBtn = document.getElementById("evidence-load-btn");
