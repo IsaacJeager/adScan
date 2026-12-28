@@ -1252,6 +1252,115 @@ def _audit_service_fingerprints_passive(discovered_hosts: List[Dict[str, Any]], 
                 )
 
 
+def _audit_web_tls_and_headers_passive(discovered_hosts: List[Dict[str, Any]], result, Finding):
+    """
+    Пассивная проверка HTTPS TLS-протокола/сертификата (443, 8443, 7002) и базовых
+    HTTP Security Headers (80, 443, 8080, 8443, 7001, 7002) без активного фаззинга.
+    """
+    import socket
+    import ssl
+    from service_fingerprint import HTTP_PORTS, HTTPS_PORTS, _fetch_http_headers_and_snippet
+
+    for host in discovered_hosts or []:
+        ip = host.get("ip")
+        open_ports = sorted(set(int(p) for p in (host.get("open_ports") or [])))
+        if not ip or not open_ports:
+            continue
+
+        # 1. Пассивный аудит HTTPS TLS / X.509 сертификата
+        for port in [p for p in open_ports if p in HTTPS_PORTS]:
+            try:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                with socket.create_connection((ip, port), timeout=2.0) as sock:
+                    with ctx.wrap_socket(sock, server_hostname=ip) as ssock:
+                        proto = ssock.version() or ""
+                        der = ssock.getpeercert(binary_form=True)
+                issues: List[str] = []
+                severity = "low"
+                if proto in {"SSLv2", "SSLv3", "TLSv1", "TLSv1.1"}:
+                    issues.append(f"устаревший протокол {proto}")
+                    severity = "high"
+
+                cert_info = ""
+                if der:
+                    try:
+                        from cryptography import x509
+
+                        cert = x509.load_der_x509_certificate(der)
+                        not_after = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=timezone.utc)
+                        now_utc = datetime.now(timezone.utc)
+                        if not_after < now_utc:
+                            issues.append(f"просроченный сертификат (истёк {not_after.strftime('%Y-%m-%d')})")
+                            if severity != "high":
+                                severity = "medium"
+                        if cert.issuer == cert.subject:
+                            issues.append("самоподписанный сертификат")
+                        cert_info = f"valid_until={not_after.strftime('%Y-%m-%d')}"
+                    except Exception:
+                        pass
+
+                if issues:
+                    result.add_finding(
+                        Finding(
+                            username=f"HTTPS@{ip}:{port}",
+                            display_name=f"HTTPS TLS/Сертификат ({ip}:{port})",
+                            status="vulnerable",
+                            vulnerability=f"Weak HTTPS TLS / Certificate ({ip}:{port})",
+                            severity=severity,
+                            description=(
+                                f"На веб-порту {ip}:{port} выявлены проблемы TLS/сертификата: {', '.join(issues)}. "
+                                f"Evidence: protocol={proto or 'unknown'}{', ' + cert_info if cert_info else ''}."
+                            ),
+                            remediation="Отключить TLS 1.0/1.1, использовать TLS 1.2/1.3 и выпустить действующий сертификат от доверенного корпоративного CA.",
+                            category="network",
+                        )
+                    )
+                else:
+                    result.add_finding(
+                        Finding(
+                            username=f"HTTPS@{ip}:{port}",
+                            display_name=f"HTTPS TLS ({ip}:{port})",
+                            status="safe",
+                            vulnerability=None,
+                            severity="none",
+                            description=f"Веб-служба {ip}:{port} использует актуальный протокол {proto or 'TLS'}{' (' + cert_info + ')' if cert_info else ''}.",
+                            remediation="Поддерживать своевременное обновление TLS-сертификатов.",
+                            category="network",
+                        )
+                    )
+            except Exception:
+                continue
+
+        # 2. Пассивная проверка базовых HTTP Security Headers
+        for port in [p for p in open_ports if p in HTTP_PORTS]:
+            scheme = "https" if port in HTTPS_PORTS else "http"
+            code, headers, _ = _fetch_http_headers_and_snippet(f"{scheme}://{ip}:{port}/", timeout=2.0)
+            if code is None:
+                continue
+            expected = ["x-frame-options", "x-content-type-options", "content-security-policy"]
+            if scheme == "https":
+                expected.append("strict-transport-security")
+            missing = [h for h in expected if not headers.get(h)]
+            if len(missing) >= 2:
+                result.add_finding(
+                    Finding(
+                        username=f"HTTPHeaders@{ip}:{port}",
+                        display_name=f"HTTP Security Headers ({ip}:{port})",
+                        status="vulnerable",
+                        vulnerability=f"Missing HTTP Security Headers ({ip}:{port})",
+                        severity="low",
+                        description=(
+                            f"Веб-сервис {scheme}://{ip}:{port}/ (HTTP {code}) не возвращает базовые защитные заголовки: "
+                            f"{', '.join(missing)}. Это ослабляет защиту клиентских браузеров от clickjacking/MIME-sniffing/XSS."
+                        ),
+                        remediation="Настроить веб-сервер (IIS/Tomcat/nginx/Apache) на отправку X-Content-Type-Options: nosniff, X-Frame-Options: SAMEORIGIN и Content-Security-Policy.",
+                        category="network",
+                    )
+                )
+
+
 def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = ""):
     """
     Набор пассивных (read-only) проверок конфигурации AD для режима Blackbox
@@ -1290,3 +1399,6 @@ def run_blackbox_passive_audits(cfg, dc_ip: str, result, Finding, domain: str = 
 
     # 7. Пассивный фингерпринтинг прочих веб-/баннерных сервисов и сверка с data/service_advisories.json
     _audit_service_fingerprints_passive(getattr(result, 'discovered_hosts', []) or [], result, Finding)
+
+    # 8. Пассивная проверка HTTPS TLS-сертификатов и базовых HTTP Security Headers
+    _audit_web_tls_and_headers_passive(getattr(result, "discovered_hosts", []) or [], result, Finding)

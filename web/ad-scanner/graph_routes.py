@@ -540,15 +540,97 @@ def diff_snapshots(before: str, after: str, max_hops: int = 6) -> dict:
     }
 
 
+@router.get("/diff-scans")
+def diff_scans_by_id(before_id: str, after_id: str, max_hops: int = 6) -> dict:
+    """
+    Человекочитаемое сравнение двух сканирований по scan_id («До / После»):
+    сравнивает и список уязвимых находок, и графовые метрики (если у обоих сканов есть граф).
+    """
+    import database
+
+    sc_before = database.get_scan_by_id(before_id)
+    sc_after = database.get_scan_by_id(after_id)
+    if not sc_before:
+        raise HTTPException(status_code=404, detail=f"Скан 'До' не найден: {before_id}")
+    if not sc_after:
+        raise HTTPException(status_code=404, detail=f"Скан 'После' не найден: {after_id}")
+
+    def _vuln_map(scan_doc: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        for f in scan_doc.get("findings") or []:
+            if f.get("status") != "vulnerable":
+                continue
+            key = f"{str(f.get('username') or '').strip().lower()}||{str(f.get('vulnerability') or '').strip().lower()}"
+            out[key] = {
+                "username": f.get("username", ""),
+                "vulnerability": f.get("vulnerability", ""),
+                "severity": f.get("severity", ""),
+                "category": f.get("category", ""),
+            }
+        return out
+
+    b_vulns = _vuln_map(sc_before)
+    a_vulns = _vuln_map(sc_after)
+    findings_remediated = [b_vulns[k] for k in b_vulns if k not in a_vulns]
+    findings_introduced = [a_vulns[k] for k in a_vulns if k not in b_vulns]
+
+    def _find_graph_file(sc: Dict[str, Any]) -> str:
+        gf = str(sc.get("graph_file") or "").strip()
+        if gf and (DATA_DIR / gf).is_file():
+            return gf
+        id8 = str(sc.get("id") or "")[:8]
+        if id8 and DATA_DIR.exists():
+            matches = list(DATA_DIR.glob(f"scan_*_{id8}.json"))
+            if matches:
+                return matches[0].name
+        return ""
+
+    b_gf = _find_graph_file(sc_before)
+    a_gf = _find_graph_file(sc_after)
+    graph_diff: Dict[str, Any] = {}
+    if b_gf and a_gf:
+        graph_diff = diff_snapshots(before=b_gf, after=a_gf, max_hops=max_hops)
+
+    return {
+        "before_scan": {
+            "id": sc_before["id"],
+            "target_scope": sc_before.get("target_scope") or sc_before.get("target_dc") or "",
+            "scan_mode": sc_before.get("scan_mode") or "unauthenticated",
+            "finished_at": sc_before.get("finished_at") or sc_before.get("started_at") or "",
+            "vulnerable": len(b_vulns),
+            "graph_file": b_gf,
+        },
+        "after_scan": {
+            "id": sc_after["id"],
+            "target_scope": sc_after.get("target_scope") or sc_after.get("target_dc") or "",
+            "scan_mode": sc_after.get("scan_mode") or "unauthenticated",
+            "finished_at": sc_after.get("finished_at") or sc_after.get("started_at") or "",
+            "vulnerable": len(a_vulns),
+            "graph_file": a_gf,
+        },
+        "vulnerable_before": len(b_vulns),
+        "vulnerable_after": len(a_vulns),
+        "vulnerable_delta": len(a_vulns) - len(b_vulns),
+        "findings_remediated_count": len(findings_remediated),
+        "findings_introduced_count": len(findings_introduced),
+        "findings_remediated": findings_remediated,
+        "findings_introduced": findings_introduced,
+        "graph_diff_available": bool(graph_diff),
+        **graph_diff,
+    }
+
+
 @router.get("/report", response_class=HTMLResponse)
-def export_html_report(max_hops: int = 6) -> str:
-    """Генерирует оформленный HTML-отчёт (готов к печати в PDF) по графу и последнему аудиту."""
+def export_html_report(max_hops: int = 6, scan_id: str | None = None) -> str:
+    """Генерирует оформленный HTML-отчёт (готов к печати в PDF) по выбранному (или последнему) скану и графу."""
     import database
 
     metrics = get_graph_metrics(max_hops=max_hops)
     paths_data = get_attack_paths(max_hops=max_hops, limit=25)
     choke_data = get_chokepoints(max_hops=max_hops, limit=10)
-    latest = database.get_latest_scan() or {}
+    latest = (database.get_scan_by_id(scan_id) if scan_id else None) or database.get_latest_scan() or {}
+    scan_mode = str(latest.get("scan_mode") or "unauthenticated")
+    is_blackbox = scan_mode == "unauthenticated"
     findings = [f for f in latest.get("findings", []) if f.get("status") == "vulnerable"]
 
     reuse_clusters = []
@@ -615,6 +697,8 @@ def export_html_report(max_hops: int = 6) -> str:
         return "".join(rows)
 
     def _section_password_reuse():
+        if is_blackbox:
+            return ""
         if not reuse_clusters:
             return (
                 "<h2>2. Анализ парольной гигиены (Password Reuse)</h2>"
@@ -651,6 +735,8 @@ def export_html_report(max_hops: int = 6) -> str:
         )
 
     def _section_adcs():
+        if is_blackbox:
+            return ""
         import json as _json
 
         adcs_path = Path(__file__).resolve().parents[2] / "artifacts" / "lab_proof" / "adcs_assessment.json"
@@ -866,7 +952,7 @@ def export_html_report(max_hops: int = 6) -> str:
 <body>
   <button class="print-btn" onclick="window.print()">Печать / Сохранить PDF</button>
   <h1>Отчёт аудита безопасности Active Directory (adScan)</h1>
-  <div class="meta">Домен: <b>{domain}</b> | Контроллер домена: <b>{dc}</b> | Сформировано: {now_str}</div>
+  <div class="meta">Домен: <b>{domain}</b> | Контроллер домена: <b>{dc}</b> | Режим: <b>{'Blackbox (без учётных данных)' if is_blackbox else 'Authenticated'}</b>{f' | Скан: <code>{html.escape(str(latest.get("id", ""))[:8])}</code>' if latest.get('id') else ''} | Сформировано: {now_str}</div>
 
   <div class="kpi-grid">
     <div class="kpi"><div>Индекс защищённости</div><div class="val" style="color:{score_color}">{score} / 100</div></div>

@@ -1,6 +1,6 @@
 {
   "_schema": {
-    "description": "Офлайн-база бюллетеней безопасности для service_fingerprint.py. Записи с example=true игнорируются при обычном сканировании.",
+    "description": "Офлайн-база бюллетеней безопасности для service_fingerprint.py. Записи с example=true игнорируются при обычном сканировании. Совпадения по номеру версии помечаются как version-only (unverified).",
     "fields": [
       "vendor",
       "product",
@@ -26,9 +26,153 @@
       "cvss": 5.3,
       "affected_min": "9.0.0",
       "affected_below": "9.0.999",
-      "summary": "Пример записи — замените реальными данными и диапазоном исправления из Apache Tomcat Security Advisories / NVD.",
+      "summary": "Пример записи — игнорируется при обычном сканировании.",
       "remediation": "Обновить компонент до исправленной версии согласно официальному бюллетеню вендора.",
       "reference": "https://tomcat.apache.org/security.html"
+    },
+    {
+      "vendor": "apache",
+      "product": "tomcat",
+      "cve_id": "CVE-2025-24813",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "9.0.0",
+      "affected_below": "9.0.99",
+      "summary": "Path equivalence in partial PUT handling may lead to remote code execution or information disclosure when file-based session persistence and write-enabled DefaultServlet are configured.",
+      "remediation": "Обновить Apache Tomcat 9.0.x до 9.0.99 или выше и отключить readonly=false в DefaultServlet.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2025-24813"
+    },
+    {
+      "vendor": "apache",
+      "product": "tomcat",
+      "cve_id": "CVE-2025-24813",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "10.1.0",
+      "affected_below": "10.1.35",
+      "summary": "Path equivalence in partial PUT handling in Apache Tomcat 10.1.x.",
+      "remediation": "Обновить Apache Tomcat 10.1.x до 10.1.35 или выше.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2025-24813"
+    },
+    {
+      "vendor": "apache",
+      "product": "tomcat",
+      "cve_id": "CVE-2024-50379",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "9.0.0",
+      "affected_below": "9.0.98",
+      "summary": "TOCTOU race condition during JSP compilation on case-insensitive file systems (Windows) when DefaultServlet allows writes.",
+      "remediation": "Обновить Apache Tomcat до 9.0.98+ (рекомендуется 9.0.100+ / 10.1.34+).",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2024-50379"
+    },
+    {
+      "vendor": "apache",
+      "product": "tomcat",
+      "cve_id": "CVE-2020-1938",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "9.0.0",
+      "affected_below": "9.0.31",
+      "summary": "Ghostcat: AJP connector file read/inclusion vulnerability in Apache Tomcat 9.0.x.",
+      "remediation": "Обновить Apache Tomcat до 9.0.31+ и отключить/ограничить AJP-коннектор (порт 8009).",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2020-1938"
+    },
+    {
+      "vendor": "apache",
+      "product": "tomcat",
+      "cve_id": "CVE-2020-1938",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "8.5.0",
+      "affected_below": "8.5.51",
+      "summary": "Ghostcat: AJP connector file read/inclusion vulnerability in EOL Apache Tomcat 8.5.x.",
+      "remediation": "Перейти на поддерживаемую ветку Apache Tomcat 10.1.x / 11.0.x и отключить AJP.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2020-1938"
+    },
+    {
+      "vendor": "apache",
+      "product": "http_server",
+      "cve_id": "CVE-2024-38476",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "2.4.0",
+      "affected_below": "2.4.60",
+      "summary": "Vulnerability in core of Apache HTTP Server where malicious backend response headers can cause information disclosure or local script execution.",
+      "remediation": "Обновить Apache HTTP Server до версии 2.4.60 или выше.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2024-38476"
+    },
+    {
+      "vendor": "apache",
+      "product": "http_server",
+      "cve_id": "CVE-2021-41773",
+      "severity": "high",
+      "cvss": 7.5,
+      "affected_min": "2.4.49",
+      "affected_max": "2.4.50",
+      "summary": "Path traversal and file disclosure flaw in path normalization of Apache HTTP Server 2.4.49/2.4.50.",
+      "remediation": "Немедленно обновить Apache HTTP Server до актуальной версии 2.4.60+.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2021-41773"
+    },
+    {
+      "vendor": "nginx",
+      "product": "nginx",
+      "cve_id": "CVE-2024-7347",
+      "severity": "medium",
+      "cvss": 5.3,
+      "affected_min": "1.5.13",
+      "affected_below": "1.27.1",
+      "summary": "Buffer over-read in ngx_http_mp4_module may allow worker process crash via specially crafted MP4 file.",
+      "remediation": "Обновить nginx до 1.27.1+ / 1.26.2+ (или проверить бэкпортированные патчи дистрибутива).",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2024-7347"
+    },
+    {
+      "vendor": "nginx",
+      "product": "nginx",
+      "cve_id": "CVE-2022-41741",
+      "severity": "high",
+      "cvss": 7.8,
+      "affected_min": "1.1.3",
+      "affected_below": "1.23.2",
+      "summary": "Memory corruption in ngx_http_mp4_module of nginx.",
+      "remediation": "Обновить nginx до 1.23.2+ / 1.22.1+ и отключить неиспользуемые модули.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2022-41741"
+    },
+    {
+      "vendor": "openbsd",
+      "product": "openssh",
+      "cve_id": "CVE-2024-6387",
+      "severity": "high",
+      "cvss": 8.1,
+      "affected_min": "8.5",
+      "affected_below": "9.8",
+      "summary": "regreSSHion: signal handler race condition in OpenSSH sshd on glibc-based Linux systems.",
+      "remediation": "Обновить OpenSSH до 9.8p1+ или установить патч дистрибутива (проверить dpkg/rpm changelog).",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2024-6387"
+    },
+    {
+      "vendor": "openbsd",
+      "product": "openssh",
+      "cve_id": "CVE-2023-38408",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "5.5",
+      "affected_below": "9.3.2",
+      "summary": "PKCS#11 condition in OpenSSH forwarded ssh-agent may permit remote code execution.",
+      "remediation": "Обновить OpenSSH до 9.3p2+ и отключить ForwardAgent там, где он не требуется.",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2023-38408"
+    },
+    {
+      "vendor": "oracle",
+      "product": "weblogic_server",
+      "cve_id": "CVE-2020-14882",
+      "severity": "high",
+      "cvss": 9.8,
+      "affected_min": "12.2.1.3.0",
+      "affected_max": "14.1.1.0.0",
+      "summary": "Oracle WebLogic Server Console authentication bypass vulnerability (version-only check — requires CPU patch verification).",
+      "remediation": "Применить Oracle Critical Patch Update (CPU) и ограничить доступ к порту 7001/7002 (Console).",
+      "reference": "https://nvd.nist.gov/vuln/detail/CVE-2020-14882"
     }
   ]
 }

@@ -47,6 +47,7 @@ class ScanState:
         self.result: Optional[ScanResult] = None
         self.error: Optional[str] = None
         self.progress: str = ""
+        self.progress_pct: int = 0
         self.target_summary: str = ""
         self.scan_mode: str = "unauthenticated"
         self.target_scope: str = ""
@@ -91,6 +92,7 @@ class StatusResponse(BaseModel):
     scan_id: Optional[str]
     status: str
     progress: str
+    progress_pct: int = 0
     started_at: Optional[str]
     finished_at: Optional[str]
     error: Optional[str]
@@ -128,7 +130,8 @@ async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
                 summary = f"Демо-режим: {active_scope} ({mode_label})"
             else:
                 summary = f"{active_scope} ({mode_label})"
-            STATE.progress = f"Аудит Active Directory в {active_scope}..."
+            STATE.progress = f"Этап 1/5: Инициализация аудита {active_scope}..."
+            STATE.progress_pct = 5
             STATE.started_at = datetime.now(timezone.utc).isoformat()
             STATE.target_summary = summary
             STATE.scan_mode = target_cfg.scan_mode
@@ -145,10 +148,19 @@ async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
             target_cfg.domain,
         )
 
+        def _progress_cb(pct: int, msg: str):
+            if STATE.scan_id == scan_id:
+                STATE.progress_pct = max(0, min(100, int(pct)))
+                STATE.progress = msg
+
         loop = asyncio.get_running_loop()
         try:
-            worker_func = scanner_mock.run_scanner if target_cfg.use_mock else scanner.run_scanner
-            result: ScanResult = await loop.run_in_executor(None, worker_func, target_cfg)
+            if target_cfg.use_mock:
+                result: ScanResult = await loop.run_in_executor(None, scanner_mock.run_scanner, target_cfg)
+            else:
+                result: ScanResult = await loop.run_in_executor(
+                    None, lambda: scanner.run_scanner(target_cfg, progress_cb=_progress_cb)
+                )
         except Exception as e:
             log.exception("Непредвиденная ошибка в процессе сканирования")
             finished_err = datetime.now(timezone.utc).isoformat()
@@ -234,6 +246,7 @@ async def _run_scan_job(scan_id: str, target_cfg: config.TargetConfig):
             STATE.error = result.error
             STATE.finished_at = finished_iso
             STATE.progress = ""
+            STATE.progress_pct = 100 if result.status != "error" else 0
 
             # Сохранение результатов сканирования в SQLite
             try:
@@ -276,6 +289,7 @@ async def startup_event():
     STATE.result = None
     STATE.error = None
     STATE.progress = ""
+    STATE.progress_pct = 0
     STATE.target_summary = ""
     STATE.scan_mode = config.CURRENT_TARGET.scan_mode or "unauthenticated"
     STATE.target_scope = config.CURRENT_TARGET.target_scope or config.CURRENT_TARGET.dc_ip or ""
@@ -442,6 +456,7 @@ async def start_scan(
         STATE.scan_id = scan_id
         STATE.status = "running"
         STATE.progress = "Инициализация параметров..."
+        STATE.progress_pct = 5
         STATE.result = None
         STATE.error = None
         STATE.scan_mode = task_cfg.scan_mode
@@ -465,6 +480,7 @@ async def get_status():
         scan_id=STATE.scan_id,
         status=STATE.status,
         progress=STATE.progress,
+        progress_pct=STATE.progress_pct,
         started_at=STATE.started_at,
         finished_at=STATE.finished_at,
         error=STATE.error,

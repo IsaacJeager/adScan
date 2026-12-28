@@ -435,3 +435,94 @@ def test_per_scan_history_detail_and_delete(tmp_path):
         rem = asyncio.run(main.remove_scan("11111111aaaaaaaa"))
         assert rem["deleted"] == "11111111aaaaaaaa"
         assert asyncio.run(main.list_scans(limit=10))["count"] == 0
+
+
+def test_real_offline_service_advisories_db_matches_vulnerable_and_skips_patched():
+    import service_fingerprint as sf
+
+    advisories = sf.load_advisories()
+    assert len(advisories) >= 10
+    assert all(not a.get("example") for a in advisories)
+
+    # Уязвимая версия Tomcat 9.0.95 -> должна найти CVE-2025-24813 и CVE-2024-50379
+    vuln_tomcat = {a["cve_id"] for a in sf.match_advisories("apache", "tomcat", "9.0.95", advisories)}
+    assert "CVE-2025-24813" in vuln_tomcat
+    assert "CVE-2024-50379" in vuln_tomcat
+
+    # Пропатченная версия на стенде Tomcat 9.0.124 -> ложных срабатываний нет
+    assert sf.match_advisories("apache", "tomcat", "9.0.124", advisories) == []
+
+    # OpenSSH 9.2p1 -> CVE-2024-6387 (regreSSHion) и CVE-2023-38408
+    vuln_ssh = {a["cve_id"] for a in sf.match_advisories("openbsd", "openssh", "9.2p1", advisories)}
+    assert "CVE-2024-6387" in vuln_ssh
+
+    # Apache httpd 2.4.49 -> CVE-2021-41773
+    vuln_httpd = {a["cve_id"] for a in sf.match_advisories("apache", "http_server", "2.4.49", advisories)}
+    assert "CVE-2021-41773" in vuln_httpd
+
+
+def test_web_tls_and_security_headers_passive_audit():
+    import service_fingerprint as sf
+
+    res = scanner.ScanResult(scan_mode="unauthenticated")
+    hosts = [{"ip": "192.168.10.20", "open_ports": [443, 8080]}]
+
+    fake_ssock = MagicMock()
+    fake_ssock.__enter__.return_value = fake_ssock
+    fake_ssock.version.return_value = "TLSv1.1"
+    fake_ssock.getpeercert.return_value = None
+    fake_ctx = MagicMock()
+    fake_ctx.wrap_socket.return_value = fake_ssock
+    fake_sock = MagicMock()
+    fake_sock.__enter__.return_value = fake_sock
+
+    def fake_http(url: str, timeout: float = 2.0):
+        return 200, {"server": "TestServer"}, "<html>ok</html>"
+
+    with (
+        patch("socket.create_connection", return_value=fake_sock),
+        patch("ssl.create_default_context", return_value=fake_ctx),
+        patch.object(sf, "_fetch_http_headers_and_snippet", side_effect=fake_http),
+    ):
+        advanced_audits._audit_web_tls_and_headers_passive(hosts, res, scanner.Finding)
+
+    by_user = {f.username: (f.status, f.severity, f.vulnerability) for f in res.findings}
+    assert by_user["HTTPS@192.168.10.20:443"][0] == "vulnerable"
+    assert by_user["HTTPS@192.168.10.20:443"][1] == "high"
+    assert by_user["HTTPHeaders@192.168.10.20:8080"][0] == "vulnerable"
+    assert by_user["HTTPHeaders@192.168.10.20:8080"][1] == "low"
+
+
+def test_diff_scans_by_id_compares_findings_and_graphs(tmp_path):
+    import database
+    import graph_routes
+
+    db_file = tmp_path / "diff_test.db"
+    g_before = tmp_path / "scan_20261228_100000_aaaaaaaa.json"
+    g_after = tmp_path / "scan_20261228_101000_bbbbbbbb.json"
+    g_before.write_text(
+        '{"schema_version":"2.0","domain":"diplom.local","nodes":[{"id":"unauth_net","label":"[Unauthenticated Network]","isTierZero":false},{"id":"dc:1","label":"DC01","isTierZero":true}],"edges":[{"from":"unauth_net","to":"dc:1","relation":"EXPOSED_WINRM_HTTP"}]}',
+        encoding="utf-8",
+    )
+    g_after.write_text(
+        '{"schema_version":"2.0","domain":"diplom.local","nodes":[{"id":"unauth_net","label":"[Unauthenticated Network]","isTierZero":false},{"id":"dc:1","label":"DC01","isTierZero":true}],"edges":[]}',
+        encoding="utf-8",
+    )
+
+    with patch.object(database, "DB_PATH", db_file), patch.object(graph_routes, "DATA_DIR", tmp_path):
+        database.init_db()
+        r1 = scanner.ScanResult(status="ok", target_scope="192.168.10.10", scan_mode="unauthenticated", graph_file=g_before.name)
+        r1.add_finding(scanner.Finding("WinRM@192.168.10.10", "WinRM", "vulnerable", "Unencrypted WinRM HTTP Exposed", "medium", "desc", category="network"))
+        r2 = scanner.ScanResult(status="ok", target_scope="192.168.10.10", scan_mode="unauthenticated", graph_file=g_after.name)
+        r2.add_finding(scanner.Finding("RootDSE@192.168.10.10", "RootDSE", "safe", None, "info", "ok", category="network"))
+        database.save_scan("aaaaaaaa11111111", "2026-12-28T10:00:00Z", "2026-12-28T10:01:00Z", r1)
+        database.save_scan("bbbbbbbb22222222", "2026-12-28T10:10:00Z", "2026-12-28T10:11:00Z", r2)
+
+        diff = graph_routes.diff_scans_by_id("aaaaaaaa11111111", "bbbbbbbb22222222")
+        assert diff["vulnerable_before"] == 1
+        assert diff["vulnerable_after"] == 0
+        assert diff["findings_remediated_count"] == 1
+        assert diff["graph_diff_available"] is True
+        assert diff["security_score_delta"] > 0
+        assert diff["paths_before"] == 1
+        assert diff["paths_after"] == 0

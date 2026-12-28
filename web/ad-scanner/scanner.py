@@ -15,7 +15,7 @@
 """
 import logging
 from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from ldap3 import Server, Connection, ALL, NTLM
 from ldap3.core.exceptions import (
@@ -302,11 +302,24 @@ def _build_blackbox_graph_payload(
     }
 
 
-def _run_unauthenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str) -> ScanResult:
+def _run_unauthenticated_scan(
+    cfg: TargetConfig,
+    result: ScanResult,
+    dc_ip: str,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> ScanResult:
     """
     Выполняет неаутентифицированный аудит (Blackbox / внешняя разведка Active Directory без учётных данных).
     """
+    def _step(pct: int, msg: str):
+        if progress_cb:
+            try:
+                progress_cb(pct, msg)
+            except Exception:
+                pass
+
     log.info("Запуск неаутентифицированного аудита для %s...", dc_ip)
+    _step(35, f"Этап 2/5: Анонимный опрос RootDSE и проверка LDAP ({dc_ip})...")
 
     # 1. Анонимный опрос RootDSE
     default_naming_context = cfg.search_base
@@ -419,6 +432,7 @@ def _run_unauthenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str)
         ))
 
     # 3. Аудит SMB Signing в неаутентифицированном режиме
+    _step(55, "Этап 3/5: Проверка SMB Signing на обнаруженных хостах...")
     if cfg.audit_smb:
         hosts_to_check = [h["ip"] for h in result.discovered_hosts if 445 in h.get("open_ports", [])]
         if not hosts_to_check and dc_ip:
@@ -426,6 +440,7 @@ def _run_unauthenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str)
         _run_smb_signing_audit(result, hosts_to_check)
 
     # 4. Расширенные пассивные проверки конфигурации (ADCS ESC8 HTTP, LDAPS, DNS AXFR, Management Surface)
+    _step(72, "Этап 4/5: Пассивные проверки (LDAPS, DNS AXFR, SMBv1, Tomcat, HTTP/TLS, CPE)...")
     try:
         from advanced_audits import run_blackbox_passive_audits
 
@@ -440,12 +455,18 @@ def _run_unauthenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str)
         log.warning("Ошибка расширенных пассивных проверок Blackbox: %s", exc)
 
     # 5. Формирование графа Blackbox для автозагрузки в Neo4j
+    _step(90, "Этап 5/5: Формирование графа атак и загрузка в Neo4j...")
     result.graph_payload = _build_blackbox_graph_payload(cfg, result, dc_ip, dns_hostname=dns_hostname)
 
     return result
 
 
-def _run_authenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str) -> ScanResult:
+def _run_authenticated_scan(
+    cfg: TargetConfig,
+    result: ScanResult,
+    dc_ip: str,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> ScanResult:
     """
     Выполняет динамический аутентифицированный аудит Active Directory:
     Математический анализ флагов userAccountControl и атрибутов всех пользователей каталога.
@@ -831,13 +852,23 @@ def _run_authenticated_scan(cfg: TargetConfig, result: ScanResult, dc_ip: str) -
     return result
 
 
-def run_scanner(target: Optional[TargetConfig] = None) -> ScanResult:
+def run_scanner(
+    target: Optional[TargetConfig] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> ScanResult:
     """
     Основная точка входа сканера.
     Выполняет:
     1. Автообнаружение контроллера домена и параметров (Auto-Discovery), если не заданы вручную.
     2. Выполнение сканирования в выбранном режиме (аутентифицированный или неаутентифицированный).
     """
+    def _step(pct: int, msg: str):
+        if progress_cb:
+            try:
+                progress_cb(pct, msg)
+            except Exception:
+                pass
+
     cfg = target or CURRENT_TARGET
     active_scope = cfg.target_scope or cfg.dc_ip
 
@@ -847,6 +878,8 @@ def run_scanner(target: Optional[TargetConfig] = None) -> ScanResult:
         target_scope=active_scope,
         scan_mode=cfg.scan_mode or "authenticated",
     )
+
+    _step(10, f"Этап 1/5: Разведка контроллера домена и хостов в '{active_scope}'...")
 
     # 1. Если DC или Search Base еще не определены — выполняем автоматическую разведку
     if not cfg.dc_ip or not cfg.search_base or not cfg.domain:
@@ -893,6 +926,7 @@ def run_scanner(target: Optional[TargetConfig] = None) -> ScanResult:
 
     # 2. Выполнение сканирования в зависимости от выбранного режима
     if cfg.scan_mode == "unauthenticated":
-        return _run_unauthenticated_scan(cfg, result, dc_ip)
+        return _run_unauthenticated_scan(cfg, result, dc_ip, progress_cb=progress_cb)
     else:
-        return _run_authenticated_scan(cfg, result, dc_ip)
+        _step(40, f"Этап 2/5: Подключение NTLM к {dc_ip} и аудит объектов каталога...")
+        return _run_authenticated_scan(cfg, result, dc_ip, progress_cb=progress_cb)

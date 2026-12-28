@@ -136,16 +136,24 @@
   <!-- Основной контент -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-4">
 
-    <!-- Статус выполнения -->
-    <div id="statusAlert" class="hidden p-3 rounded-lg border text-xs flex items-center justify-between gap-3 transition">
-      <div class="flex items-center gap-2.5">
-        <span id="statusIcon" class="w-2 h-2 rounded-full bg-blue-500"></span>
-        <div>
-          <span id="statusTitle" class="font-medium text-slate-200"></span>
-          <span id="statusMsg" class="text-slate-400 ml-1"></span>
+    <!-- Статус выполнения с живым Progress Bar -->
+    <div id="statusAlert" class="hidden p-3 rounded-lg border text-xs space-y-2 transition">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <span id="statusIcon" class="w-2 h-2 rounded-full bg-blue-500"></span>
+          <div>
+            <span id="statusTitle" class="font-medium text-slate-200"></span>
+            <span id="statusMsg" class="text-slate-400 ml-1"></span>
+          </div>
         </div>
+        <div id="statusMeta" class="text-[11px] text-slate-500 font-mono"></div>
       </div>
-      <div id="statusMeta" class="text-[11px] text-slate-500 font-mono"></div>
+      <div id="statusProgressWrap" class="hidden flex items-center gap-2.5">
+        <div class="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div id="statusProgressBar" class="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-300" style="width: 5%;"></div>
+        </div>
+        <span id="statusProgressPct" class="text-[10px] font-mono text-cyan-300 w-9 text-right">5%</span>
+      </div>
     </div>
 
     <!-- ВКЛАДКА 1: СКАНИРОВАНИЯ (OpenVAS Tasks & Reports — стартовый экран) -->
@@ -311,6 +319,15 @@
           <span>Уязвимости отсутствуют</span>
         </div>
       </div>
+    </section>
+
+    <!-- Компактный SVG-график распределения находок по критичности (офлайн) -->
+    <section id="severityChartSection" class="bg-slate-900/60 border border-slate-800 rounded-lg p-3.5">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Распределение находок по уровню критичности</span>
+        <span id="severityChartSummary" class="text-[11px] font-mono text-slate-400"></span>
+      </div>
+      <div id="severityChartBody" class="flex flex-col sm:flex-row items-center gap-5"></div>
     </section>
 
     <!-- Сводная панель обнаруженных контроллеров домена и узлов в сети -->
@@ -646,6 +663,32 @@
     </div>
   </div>
 
+  <!-- Модальное окно: Встроенный просмотрщик логов сканирования -->
+  <div id="logViewerModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm">
+    <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-4xl w-full max-h-[85vh] flex flex-col shadow-2xl">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h3 id="logModalTitle" class="text-sm font-semibold text-white font-mono">Лог сканирования</h3>
+          <div id="logModalMeta" class="text-[11px] text-slate-400 font-mono"></div>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <input id="logSearchInput" type="text" placeholder="Поиск по логу..." oninput="renderLogViewerLines()"
+            class="bg-slate-950 border border-slate-700 rounded px-2.5 py-1 text-xs text-slate-200 font-mono w-44 focus:outline-none focus:border-indigo-500" />
+          <select id="logLevelFilter" onchange="renderLogViewerLines()"
+            class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 font-mono">
+            <option value="ALL">Все уровни</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+          <a id="logDownloadLink" href="#" download class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-mono">Скачать</a>
+          <button type="button" onclick="closeLogViewer()" class="text-slate-400 hover:text-white text-lg px-1.5">&times;</button>
+        </div>
+      </div>
+      <div id="logModalBody" class="flex-1 overflow-y-auto p-3 bg-slate-950 font-mono text-[11px] leading-relaxed space-y-0.5"></div>
+    </div>
+  </div>
+
 <script>
     let currentFindings = [];
     let currentDiscoveredHosts = [];
@@ -905,33 +948,170 @@
       }
     }
 
-    function showStatusAlert(type, title, message, meta = '', logFile = '') {
+    function showStatusAlert(type, title, message, meta = '', logFile = '', progressPct = null) {
       const alert = $('statusAlert');
       const icon = $('statusIcon');
       const t = $('statusTitle');
       const m = $('statusMsg');
       const metaEl = $('statusMeta');
+      const pWrap = $('statusProgressWrap');
+      const pBar = $('statusProgressBar');
+      const pPct = $('statusProgressPct');
 
       alert.classList.remove('hidden', 'bg-blue-950/40', 'border-blue-900', 'bg-rose-950/40', 'border-rose-900', 'bg-emerald-950/40', 'border-emerald-900');
 
       if (type === 'running') {
         alert.classList.add('bg-blue-950/40', 'border-blue-900');
         icon.className = 'w-2 h-2 rounded-full bg-blue-400 animate-pulse';
-      } else if (type === 'error') {
-        alert.classList.add('bg-rose-950/40', 'border-rose-900');
-        icon.className = 'w-2 h-2 rounded-full bg-rose-500';
-      } else if (type === 'done') {
-        alert.classList.add('bg-emerald-950/40', 'border-emerald-900');
-        icon.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        if (pWrap && pBar && pPct) {
+          const pct = Math.max(5, Math.min(100, Number(progressPct ?? 10)));
+          pWrap.classList.remove('hidden');
+          pBar.style.width = `${pct}%`;
+          pPct.textContent = `${pct}%`;
+        }
+      } else {
+        if (pWrap) pWrap.classList.add('hidden');
+        if (type === 'error') {
+          alert.classList.add('bg-rose-950/40', 'border-rose-900');
+          icon.className = 'w-2 h-2 rounded-full bg-rose-500';
+        } else if (type === 'done') {
+          alert.classList.add('bg-emerald-950/40', 'border-emerald-900');
+          icon.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        }
       }
 
       t.textContent = title;
       m.textContent = message;
       if (logFile) {
-        metaEl.innerHTML = `${esc(meta)} &bull; <a href="/api/logs/${encodeURIComponent(logFile)}" target="_blank" class="text-cyan-400 hover:underline">Лог (${esc(logFile)})</a>`;
+        metaEl.innerHTML = `${esc(meta)} &bull; <button type="button" onclick="openLogViewer('${esc(logFile)}')" class="text-cyan-400 hover:underline">Лог (${esc(logFile)})</button>`;
       } else {
         metaEl.textContent = meta;
       }
+    }
+
+    let cachedLogLines = [];
+    async function openLogViewer(filename) {
+      if (!filename) return;
+      const modal = $('logViewerModal');
+      const title = $('logModalTitle');
+      const meta = $('logModalMeta');
+      const body = $('logModalBody');
+      const dl = $('logDownloadLink');
+      if (!modal || !body) return;
+
+      if (title) title.textContent = filename;
+      if (dl) {
+        dl.href = `/api/logs/${encodeURIComponent(filename)}`;
+        dl.download = filename;
+      }
+      if ($('logSearchInput')) $('logSearchInput').value = '';
+      if ($('logLevelFilter')) $('logLevelFilter').value = 'ALL';
+      body.innerHTML = '<div class="text-slate-400 p-2">Загрузка лога...</div>';
+      modal.classList.remove('hidden');
+
+      try {
+        const res = await fetch(`/api/logs/${encodeURIComponent(filename)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        cachedLogLines = text.split(/\r?\n/).filter(l => l.length > 0);
+        if (meta) meta.textContent = `Строк: ${cachedLogLines.length} · logs/scans/${filename}`;
+        renderLogViewerLines();
+      } catch (e) {
+        cachedLogLines = [];
+        body.innerHTML = `<div class="text-rose-400 p-2">Не удалось загрузить файл лога: ${esc(e.message)}</div>`;
+      }
+    }
+    window.openLogViewer = openLogViewer;
+
+    function closeLogViewer() {
+      const modal = $('logViewerModal');
+      if (modal) modal.classList.add('hidden');
+    }
+    window.closeLogViewer = closeLogViewer;
+
+    function renderLogViewerLines() {
+      const body = $('logModalBody');
+      if (!body) return;
+      const q = (($('logSearchInput') && $('logSearchInput').value) || '').trim().toLowerCase();
+      const lvl = ($('logLevelFilter') && $('logLevelFilter').value) || 'ALL';
+
+      const filtered = cachedLogLines.filter(line => {
+        if (lvl !== 'ALL' && !line.includes(`[${lvl}]`)) return false;
+        if (q && !line.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      if (!filtered.length) {
+        body.innerHTML = '<div class="text-slate-500 p-2">Совпадений в логе не найдено.</div>';
+        return;
+      }
+      body.innerHTML = filtered.map((line, i) => {
+        let cls = 'text-slate-300';
+        if (line.includes('[ERROR]') || line.includes('[CRITICAL]')) cls = 'text-rose-400 bg-rose-950/30';
+        else if (line.includes('[WARNING]')) cls = 'text-amber-300 bg-amber-950/20';
+        else if (line.includes('=== Старт') || line.includes('=== Завершение')) cls = 'text-cyan-300 font-semibold';
+        return `<div class="px-2 py-0.5 rounded ${cls} whitespace-pre-wrap break-all"><span class="text-slate-600 select-none mr-2">${String(i + 1).padStart(3, ' ')}</span>${esc(line)}</div>`;
+      }).join('');
+    }
+    window.renderLogViewerLines = renderLogViewerLines;
+
+    function renderSeverityChart(findings) {
+      const wrap = $('severityChartBody');
+      const sumEl = $('severityChartSummary');
+      if (!wrap) return;
+      const list = Array.isArray(findings) ? findings : [];
+      const counts = { critical: 0, high: 0, medium: 0, low: 0, safe: 0 };
+      list.forEach(f => {
+        if (f.status !== 'vulnerable') {
+          counts.safe += 1;
+        } else {
+          const s = String(f.severity || 'low').toLowerCase();
+          if (counts[s] !== undefined) counts[s] += 1;
+          else counts.low += 1;
+        }
+      });
+      const total = list.length || 1;
+      const items = [
+        { key: 'critical', label: 'Critical', val: counts.critical, color: '#ef4444' },
+        { key: 'high', label: 'High', val: counts.high, color: '#f97316' },
+        { key: 'medium', label: 'Medium', val: counts.medium, color: '#eab308' },
+        { key: 'low', label: 'Low', val: counts.low, color: '#38bdf8' },
+        { key: 'safe', label: 'Safe', val: counts.safe, color: '#22c55e' },
+      ];
+      const r = 36, c = 2 * Math.PI * r;
+      let offset = 0;
+      const segs = items.filter(it => it.val > 0).map(it => {
+        const dash = (it.val / total) * c;
+        const seg = `<circle cx="48" cy="48" r="${r}" fill="none" stroke="${it.color}" stroke-width="12" stroke-dasharray="${dash.toFixed(2)} ${(c - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 48 48)"/>`;
+        offset += dash;
+        return seg;
+      }).join('');
+      const vulnTotal = counts.critical + counts.high + counts.medium + counts.low;
+      if (sumEl) sumEl.textContent = `Уязвимых: ${vulnTotal} / Всего: ${list.length}`;
+
+      const bars = items.map(it => {
+        const pct = Math.round((it.val / total) * 100);
+        return `
+          <div class="flex items-center gap-2 text-[11px] font-mono">
+            <span class="w-16 text-slate-400">${it.label}</span>
+            <div class="flex-1 h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+              <div style="width:${pct}%;background:${it.color};" class="h-full rounded-full"></div>
+            </div>
+            <span class="w-12 text-right text-slate-200 font-semibold">${it.val} <span class="text-slate-500">(${pct}%)</span></span>
+          </div>`;
+      }).join('');
+
+      wrap.innerHTML = `
+        <div class="shrink-0 relative w-24 h-24">
+          <svg viewBox="0 0 96 96" class="w-24 h-24">
+            <circle cx="48" cy="48" r="${r}" fill="none" stroke="#1e293b" stroke-width="12"/>
+            ${segs}
+            <text x="48" y="46" text-anchor="middle" fill="#f8fafc" font-size="16" font-weight="700" font-family="monospace">${vulnTotal}</text>
+            <text x="48" y="59" text-anchor="middle" fill="#94a3b8" font-size="8" font-family="monospace">VULN</text>
+          </svg>
+        </div>
+        <div class="flex-1 w-full space-y-1.5">${bars}</div>
+      `;
     }
 
     function updateKPIs(data) {
@@ -1240,7 +1420,7 @@
           const rowCls = isSelected ? 'bg-indigo-950/25 hover:bg-indigo-950/35 transition' : 'hover:bg-slate-850/50 transition';
           const scopeText = s.target_scope || s.target_dc || s.target_domain || '—';
           const logBtn = s.log_file
-            ? `<a href="/api/logs/${encodeURIComponent(s.log_file)}" target="_blank" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-cyan-400 border border-slate-700 font-mono text-[11px]">Лог</a>`
+            ? `<button type="button" onclick="openLogViewer('${esc(s.log_file)}')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-cyan-400 border border-slate-700 font-mono text-[11px]">Лог</button>`
             : '';
           const graphBtn = s.graph_file
             ? `<button type="button" onclick="openScan('${esc(s.id)}', 'graph')" class="px-2 py-1 rounded bg-slate-850 hover:bg-slate-800 text-indigo-300 border border-slate-700 text-[11px]">Граф</button>`
@@ -1350,6 +1530,7 @@
 
       setResultsVisibility(true);
       updateKPIs(data);
+      renderSeverityChart(currentFindings);
       renderDiscoveredHosts(currentDiscoveredHosts, data.target_scope);
       renderTable();
 
@@ -1359,6 +1540,7 @@
       const badgeEl = $('reportScanModeBadge');
       const timeEl = $('reportScanTime');
       const logLink = $('reportLogLink');
+      const htmlRepLink = $('graph-report-link');
 
       if (titleEl) titleEl.textContent = `${scope} (#${String(data.id || '').slice(0, 8)})`;
       if (badgeEl) {
@@ -1370,11 +1552,15 @@
       if (timeEl) timeEl.textContent = formatShortTime(data.finished_at || data.started_at);
       if (logLink) {
         if (data.log_file) {
+          logLink.onclick = (e) => { e.preventDefault(); openLogViewer(data.log_file); };
           logLink.href = `/api/logs/${encodeURIComponent(data.log_file)}`;
           logLink.classList.remove('hidden');
         } else {
           logLink.classList.add('hidden');
         }
+      }
+      if (htmlRepLink) {
+        htmlRepLink.href = data.id ? `/api/graph/report?scan_id=${encodeURIComponent(data.id)}` : '/api/graph/report';
       }
 
       if ($('exportBtn')) $('exportBtn').href = data.id ? `/api/export/csv?scan_id=${encodeURIComponent(data.id)}` : '/api/export/csv';
@@ -1468,7 +1654,7 @@
         const status = await res.json();
 
         if (status.status === 'running') {
-          showStatusAlert('running', 'Аудит выполняется', status.progress || 'Анализ объектов каталога...');
+          showStatusAlert('running', 'Аудит выполняется', status.progress || 'Анализ объектов каталога...', '', '', status.progress_pct ?? 15);
         } else if (status.status === 'done') {
           clearInterval(pollInterval);
           pollInterval = null;
@@ -1544,7 +1730,7 @@
     <button type="button" onclick="switchView('scans')" class="px-3.5 py-1.5 text-xs rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 transition">К списку сканирований</button>
   </div>
 </div>
-<section id="neo4j-graph-panel" style="display:none;margin:8px auto 0;padding:18px;border:1px solid #334155;border-radius:12px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
+<section id="neo4j-graph-panel" class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 text-slate-200 font-sans mt-2" style="display:none;">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
     <div>
       <h2 style="margin:0;font-size:18px;font-weight:700;color:#f8fafc;">Neo4j Attack Graph &amp; Risk Analytics</h2>
@@ -1554,7 +1740,7 @@
       <select id="graph-filename" style="padding:6px 10px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#f8fafc;min-width:240px;"></select>
       <button id="graph-ingest-btn" style="padding:6px 12px;border-radius:6px;border:none;background:#2563eb;color:#fff;cursor:pointer;font-size:13px;">Загрузить в Neo4j</button>
       <button id="graph-refresh-btn" style="padding:6px 12px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;cursor:pointer;font-size:13px;">Обновить</button>
-      <a href="/api/graph/report" target="_blank" style="padding:6px 12px;border-radius:6px;background:#059669;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">HTML / PDF отчёт</a>
+      <a id="graph-report-link" href="/api/graph/report" target="_blank" style="padding:6px 12px;border-radius:6px;background:#059669;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">HTML / PDF отчёт</a>
       <a href="/api/graph/diagram.svg" target="_blank" style="padding:6px 12px;border-radius:6px;background:#0284c7;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Схема AD (SVG)</a>
       <a href="/api/graph/diagram.drawio" download="adscan_topology.drawio" style="padding:6px 12px;border-radius:6px;background:#d97706;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Скачать .drawio</a>
       <a href="/api/graph/mitre-layer.json" download="adscan_mitre_layer.json" style="padding:6px 12px;border-radius:6px;background:#7c3aed;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">MITRE Navigator (.json)</a>
@@ -1595,7 +1781,12 @@
       <span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:#f9a8d4;"><span style="width:10px;height:10px;border-radius:2px;background:#db2777;border:1px solid #f9a8d4;display:inline-block;"></span>AD CS Template</span>
         <span><span style="display:inline-block;width:12px;height:2px;background:#f87171;vertical-align:middle;margin-right:4px;"></span>Риск / ACL</span>
       </div>
-      <div style="display:flex;align-items:center;gap:10px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input id="graph-node-search" type="text" placeholder="Поиск узла..." style="padding:4px 8px;border-radius:6px;border:1px solid #475569;background:#020617;color:#f8fafc;font-size:12px;width:150px;" />
+        <select id="graph-layout-select" style="padding:4px 8px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12px;">
+          <option value="force">Раскладка: Свободная</option>
+          <option value="hierarchical">Раскладка: Слева → Направо</option>
+        </select>
         <label style="font-size:12px;color:#cbd5e1;cursor:pointer;display:flex;align-items:center;gap:5px;">
           <input id="graph-only-risk" type="checkbox" />
           Только риски и Tier Zero
@@ -1822,7 +2013,7 @@
     <button type="button" onclick="switchView('scans')" class="px-3.5 py-1.5 text-xs rounded-md bg-slate-850 hover:bg-slate-800 text-slate-300 border border-slate-700 transition">К списку сканирований</button>
   </div>
 </div>
-<section id="complianceMainSection" style="display:none;margin:8px auto 0;padding:18px;border:1px solid #334155;border-radius:12px;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;">
+<section id="complianceMainSection" class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 text-slate-200 font-sans mt-2" style="display:none;">
   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
     <div>
       <h2 style="margin:0;font-size:18px;font-weight:700;color:#f8fafc;">Соответствие стандартам, активы и сравнение «До / После»</h2>
@@ -1942,18 +2133,36 @@
 
   async function loadSnapshots() {
     try {
-      const res = await fetch("/api/graph/snapshots");
-      const data = await res.json();
+      const [snapRes, scansRes] = await Promise.all([
+        fetch("/api/graph/snapshots"),
+        fetch("/api/scans?limit=40"),
+      ]);
+      const data = await snapRes.json();
       const files = data.snapshots || [];
-      [fileSelect, diffBefore, diffAfter].forEach(sel => {
-        const prev = sel.value;
-        sel.innerHTML = files.map(f => `<option value="${escHtml(f)}">${escHtml(f)}</option>`).join("");
-        if (prev && files.includes(prev)) sel.value = prev;
-      });
-      if (files.length >= 2 && !diffBefore.dataset.init) {
-        diffBefore.value = files[1];
-        diffAfter.value = files[0];
-        diffBefore.dataset.init = "1";
+      if (fileSelect) {
+        const prev = fileSelect.value;
+        fileSelect.innerHTML = files.map(f => `<option value="${escHtml(f)}">${escHtml(f)}</option>`).join("");
+        if (prev && files.includes(prev)) fileSelect.value = prev;
+      }
+      if (scansRes.ok && diffBefore && diffAfter) {
+        const scData = await scansRes.json();
+        const scans = scData.scans || [];
+        const fmtOpt = (s) => {
+          const dt = (s.finished_at || s.started_at || "").slice(5, 16).replace("T", " ");
+          const mode = (s.scan_mode || "unauthenticated") === "unauthenticated" ? "Blackbox" : "Auth";
+          const scope = s.target_scope || s.target_dc || "—";
+          return `${dt} · ${scope} · ${mode} · ${s.vulnerable ?? 0} уязв. (#${String(s.id || "").slice(0, 6)})`;
+        };
+        [diffBefore, diffAfter].forEach(sel => {
+          const prev = sel.value;
+          sel.innerHTML = scans.map(s => `<option value="${escHtml(s.id)}">${escHtml(fmtOpt(s))}</option>`).join("");
+          if (prev && scans.some(s => s.id === prev)) sel.value = prev;
+        });
+        if (scans.length >= 2 && !diffBefore.dataset.init) {
+          diffBefore.value = scans[1].id;
+          diffAfter.value = scans[0].id;
+          diffBefore.dataset.init = "1";
+        }
       }
     } catch (e) {
       statusEl.textContent = "Ошибка загрузки списка снимков: " + e;
@@ -2428,15 +2637,37 @@
   document.getElementById("diff-run-btn").addEventListener("click", async () => {
     const b = diffBefore.value, a = diffAfter.value;
     if (!b || !a) return;
-    const res = await fetch(`/api/graph/diff?before=${encodeURIComponent(b)}&after=${encodeURIComponent(a)}`);
+    const res = await fetch(`/api/graph/diff-scans?before_id=${encodeURIComponent(b)}&after_id=${encodeURIComponent(a)}`);
     const d = await res.json();
     diffOut.style.display = "block";
-    const sign = d.security_score_delta >= 0 ? "+" : "";
-    const color = d.security_score_delta >= 0 ? "#22c55e" : "#ef4444";
+    if (!res.ok) {
+      diffOut.innerHTML = `<div style="color:#f87171;">Ошибка сравнения: ${escHtml(d.detail || res.status)}</div>`;
+      return;
+    }
+    const vDelta = d.vulnerable_delta ?? 0;
+    const vSign = vDelta > 0 ? "+" : "";
+    const vCol = vDelta <= 0 ? "#4ade80" : "#f87171";
+
+    let graphBlock = "";
+    if (d.graph_diff_available) {
+      const sign = d.security_score_delta >= 0 ? "+" : "";
+      const color = d.security_score_delta >= 0 ? "#4ade80" : "#f87171";
+      graphBlock = `
+        <div style="margin-top:6px;"><b>Индекс защищённости (граф):</b> ${d.security_score_before} &rarr; ${d.security_score_after} (<span style="color:${color};font-weight:700;">${sign}${d.security_score_delta}</span>)</div>
+        <div><b>Путей к Tier Zero:</b> ${d.paths_before} &rarr; ${d.paths_after} | <b>Устранено:</b> ${d.paths_remediated_count} | <b>Новых:</b> ${d.paths_introduced_count}</div>
+        ${d.remediated_paths && d.remediated_paths.length ? `<div style="margin-top:6px;color:#86efac;"><b>Закрытые пути к Tier Zero:</b><br>${d.remediated_paths.map(p => "• " + escHtml(p.nodes.join(" -> ")) + " (" + escHtml(p.edges.join(", ")) + ")").join("<br>")}</div>` : ""}
+      `;
+    } else {
+      graphBlock = `<div style="margin-top:6px;color:#94a3b8;font-size:12px;">Графовый снимок отсутствует у одного из сканов — показано сравнение находок.</div>`;
+    }
+
+    const remFnd = d.findings_remediated || [];
+    const newFnd = d.findings_introduced || [];
     diffOut.innerHTML = `
-      <div><b>Индекс защищённости:</b> ${d.security_score_before} &rarr; ${d.security_score_after} (<span style="color:${color};font-weight:700;">${sign}${d.security_score_delta}</span>)</div>
-      <div><b>Путей к Tier Zero:</b> ${d.paths_before} &rarr; ${d.paths_after} | <b>Устранено:</b> ${d.paths_remediated_count} | <b>Новых:</b> ${d.paths_introduced_count}</div>
-      ${d.remediated_paths && d.remediated_paths.length ? `<div style="margin-top:6px;color:#86efac;"><b>Закрытые пути:</b><br>${d.remediated_paths.map(p => "• " + escHtml(p.nodes.join(" -> ")) + " (" + escHtml(p.edges.join(", ")) + ")").join("<br>")}</div>` : ""}
+      <div><b>Уязвимостей в аудите:</b> ${d.vulnerable_before} &rarr; ${d.vulnerable_after} (<span style="color:${vCol};font-weight:700;">${vSign}${vDelta}</span>) &middot; <span style="color:#4ade80;">Закрыто: ${d.findings_remediated_count}</span> &middot; <span style="color:#f87171;">Новых: ${d.findings_introduced_count}</span></div>
+      ${graphBlock}
+      ${remFnd.length ? `<div style="margin-top:8px;color:#86efac;"><b>Устранённые уязвимости:</b><br>${remFnd.map(f => `• [${escHtml(String(f.severity || "").toUpperCase())}] <b>${escHtml(f.username)}</b> — ${escHtml(f.vulnerability)}`).join("<br>")}</div>` : ""}
+      ${newFnd.length ? `<div style="margin-top:8px;color:#fca5a5;"><b>Новые уязвимости:</b><br>${newFnd.map(f => `• [${escHtml(String(f.severity || "").toUpperCase())}] <b>${escHtml(f.username)}</b> — ${escHtml(f.vulnerability)}`).join("<br>")}</div>` : ""}
     `;
   });
 
@@ -2555,11 +2786,34 @@
       }
     });
 
+    const layoutSelect = document.getElementById("graph-layout-select");
+    const isHierarchical = layoutSelect && layoutSelect.value === "hierarchical";
+    if (isHierarchical) {
+      visNodes.forEach(vn => {
+        const rid = String(vn.id || "");
+        if (rid === "unauth_net" || rid.startsWith("entrypoint:")) vn.level = 0;
+        else if (vn._raw && vn._raw.high_value) vn.level = 2;
+        else vn.level = 1;
+      });
+    }
+
     const data = {
       nodes: new vis.DataSet(visNodes),
       edges: new vis.DataSet(visEdges),
     };
     const options = {
+      layout: isHierarchical
+        ? {
+            hierarchical: {
+              enabled: true,
+              direction: "LR",
+              sortMethod: "directed",
+              levelSeparation: 240,
+              nodeSpacing: 110,
+              treeSpacing: 150,
+            },
+          }
+        : { hierarchical: false },
       edges: {
         smooth: false,
         font: {
@@ -2569,28 +2823,34 @@
           background: "rgba(2, 6, 23, 0.85)",
         },
       },
-      physics: {
-        enabled: true,
-        solver: "barnesHut",
-        stabilization: { enabled: true, iterations: 150, fit: true },
-        barnesHut: {
-          gravitationalConstant: -2600,
-          centralGravity: 0.45,
-          springLength: 170,
-          springConstant: 0.04,
-          damping: 0.25,
-          avoidOverlap: 0.8,
-        },
-      },
+      physics: isHierarchical
+        ? { enabled: false }
+        : {
+            enabled: true,
+            solver: "barnesHut",
+            stabilization: { enabled: true, iterations: 150, fit: true },
+            barnesHut: {
+              gravitationalConstant: -2600,
+              centralGravity: 0.45,
+              springLength: 170,
+              springConstant: 0.04,
+              damping: 0.25,
+              avoidOverlap: 0.8,
+            },
+          },
       interaction: { hover: true, tooltipDelay: 120 },
     };
 
     if (visNetwork) visNetwork.destroy();
     visNetwork = new vis.Network(vizCanvas, data, options);
-    visNetwork.once("stabilizationIterationsDone", () => {
-      visNetwork.setOptions({ physics: false });
-      visNetwork.fit({ animation: false });
-    });
+    if (isHierarchical) {
+      setTimeout(() => { if (visNetwork) visNetwork.fit({ animation: false }); }, 40);
+    } else {
+      visNetwork.once("stabilizationIterationsDone", () => {
+        visNetwork.setOptions({ physics: false });
+        visNetwork.fit({ animation: false });
+      });
+    }
 
     visNetwork.on("click", params => {
       if (params.nodes.length > 0) {
@@ -2605,6 +2865,28 @@
 
   if (onlyRiskCheckbox) {
     onlyRiskCheckbox.addEventListener("change", () => renderGraphTopology(lastTopology));
+  }
+  const layoutSel = document.getElementById("graph-layout-select");
+  if (layoutSel) {
+    layoutSel.addEventListener("change", () => renderGraphTopology(lastTopology));
+  }
+  const nodeSearchEl = document.getElementById("graph-node-search");
+  if (nodeSearchEl) {
+    nodeSearchEl.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" || !visNetwork || !lastTopology) return;
+      const q = nodeSearchEl.value.trim().toLowerCase();
+      if (!q) return;
+      const found = (lastTopology.nodes || []).find(n =>
+        String(n.label || "").toLowerCase().includes(q) || String(n.id || "").toLowerCase().includes(q)
+      );
+      if (found) {
+        visNetwork.selectNodes([found.id]);
+        visNetwork.focus(found.id, { scale: 1.25, animation: { duration: 400 } });
+        if (vizInfo) vizInfo.innerHTML = `<b>Найден узел:</b> ${escHtml(found.label)} (${escHtml((found.labels || []).join(", ") || "ADObject")})`;
+      } else if (vizInfo) {
+        vizInfo.innerHTML = `<span style="color:#fbbf24;">Узел по запросу «${escHtml(nodeSearchEl.value)}» не найден на графе.</span>`;
+      }
+    });
   }
   const fitBtn = document.getElementById("graph-fit-btn");
   if (fitBtn) {
